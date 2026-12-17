@@ -5,7 +5,8 @@ three ways an autonomous agent hurts a team: it leaks a secret, it runs a destru
 command, or it burns a month of budget in one retry loop.
 
 ```bash
-pipx install agentguard          # or: pip install agentguard
+# wheel hosted on the project page (no account, no PyPI wait)
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl
 agentguard init                  # writes ~/.agentguard/policy.json + wiring snippets
 agentguard demo                  # 8 sample payloads, verdicts in your terminal
 ```
@@ -30,12 +31,17 @@ Every decision lands in `~/.agentguard/audit.jsonl`. No account, no network call
 ## Install
 
 ```bash
-pipx install agentguard     # recommended: isolated CLI
-pip install agentguard      # inside a virtualenv
-uv tool install agentguard  # uv users
+# from the hosted wheel (works today)
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl
+
+# inside a virtualenv
+pip install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl
 ```
 
-Python 3.9+. No runtime dependencies. From a checkout: `pip install -e .`
+Python 3.9+. No runtime dependencies (41 KB wheel). From a checkout: `pip install -e .`
+
+`pipx install agentguard` / `pip install agentguard` from PyPI lands with the next release;
+until then use the wheel URL above so the command you copy actually exists.
 
 ## The three protections
 

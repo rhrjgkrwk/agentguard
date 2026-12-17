@@ -50,7 +50,7 @@ window.AGENTGUARD_PARITY = {
     {
       "id": "stripe-key",
       "context": "text",
-      "input": "sk_live_\u0041bCdEfGhIjKlMnOpQrStUvWx",
+      "input": "sk_live_\u0041bCdEfGhIjKlMnOp",
       "decision": "block",
       "rules": [
         "secret.stripe_key"
