@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "agentguard",
+      "args": ["mcp", "--model", "claude-sonnet-4-5", "--", "npx", "-y", "@modelcontextprotocol/server-github"]
+    },
+    "postgres": {
+      "command": "agentguard",
+      "args": ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-postgres", "postgresql://localhost/app"]
+    }
+  }
+}

@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AgentGuard — guardrails for AI coding agents (secrets, destructive commands, spend)</title>
+<meta name="description" content="AgentGuard is a zero-dependency CLI, Claude Code hook and MCP proxy that blocks leaked secrets, destructive shell/SQL and runaway token spend before the agent acts. Try the rule engine in your browser." />
+<link rel="canonical" href="https://rhrjgkrwk.github.io/agentguard/" />
+<meta name="theme-color" content="#070a0f" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="AgentGuard — guardrails for AI coding agents" />
+<meta property="og:description" content="Blocks leaked secrets, destructive commands and runaway token spend in Claude Code, Cursor and any MCP client. 57 rules, zero dependencies, local audit log." />
+<meta property="og:url" content="https://rhrjgkrwk.github.io/agentguard/" />
+<meta name="twitter:card" content="summary" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2335e08a'/%3E%3Cpath d='M16 6l8 3v7c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V9l8-3z' fill='%23071310'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="assets/site.css" />
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#04130b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 2.6v6.1c0 4.4-3 7.6-7 8.8-4-1.2-7-4.4-7-8.8V5.6L12 3z"/><path d="M9 12l2.2 2.2L15.4 10"/></svg>
+      </span>
+      AgentGuard
+    </a>
+    <nav class="nav-links">
+      <a href="#demo">Live demo</a>
+      <a href="#rules">Rules</a>
+      <a href="#install">Install</a>
+      <a href="#pricing">Pricing</a>
+      <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub ↗</a>
+    </nav>
+    <a class="nav-cta" href="#waitlist">Get early access</a>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- ============================ HERO ============================ -->
+  <div class="wrap">
+    <section class="hero">
+      <div>
+        <span class="eyebrow"><span class="dot"></span> open-source core · MIT · zero dependencies</span>
+        <h1>Your agent is one tool call away from <em>a very bad day</em>.</h1>
+        <p class="lede">
+          AgentGuard sits between Claude Code, Cursor and any MCP client and the systems they touch.
+          It blocks leaked credentials, destructive shell and SQL, and runaway token spend —
+          locally, in a few milliseconds, with an audit trail you own.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#demo">Test the rule engine <small>↓ no install</small></a>
+          <a class="btn btn-ghost" href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 012 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+            Source
+          </a>
+        </div>
+        <div class="hero-meta">
+          <span><b data-count-total>57</b> rules</span>
+          <span><b data-count-category="secret">21</b> secret patterns</span>
+          <span><b data-count-category="command">19</b> shell guards</span>
+          <span><b>0</b> runtime deps</span>
+          <span><b>exit 2</b> on block</span>
+        </div>
+      </div>
+
+      <div class="term" aria-hidden="true">
+        <div class="term-bar"><i></i><i></i><i></i><span>agentguard · claude code session</span></div>
+        <div class="term-body" id="hero-term">
+          <div><span class="prompt">$</span> <span class="cmd">agentguard hook claude</span></div>
+          <div class="rule"># PreToolUse → Bash</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============================ FEATURES ============================ -->
+  <section>
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Three failure modes, one guard</div>
+        <h2>What actually goes wrong when you give an agent a shell</h2>
+        <p>Every rule is a regex plus a checksum or a scope check — cheap enough to run before every single tool call, strict enough to catch the real thing.</p>
+      </div>
+      <div class="grid-3">
+        <article class="card">
+          <div class="icon-box" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7"/><circle cx="18" cy="16" r="3"/><path d="M18 14.5v1.5l1 1"/></svg>
+          </div>
+          <h3>Secret &amp; PII guard</h3>
+          <p>Cloud keys, PATs, PEM blocks, DSNs with passwords, JWTs, card numbers (Luhn-checked), Korean RRN (checksum), IBAN (mod-97) and a Shannon-entropy sweep for unnamed tokens.</p>
+          <div class="count"><span data-count-category="secret">21</span> secret · <span data-count-category="pii">8</span> PII rules</div>
+          <ul class="rule-sample" data-sample="secret"></ul>
+        </article>
+        <article class="card">
+          <div class="icon-box amber" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3l9 16H3l9-16z"/><path d="M12 9v4"/><path d="M12 16h.01"/></svg>
+          </div>
+          <h3>Command &amp; SQL firewall</h3>
+          <p><code>rm -rf /</code>, <code>mkfs</code>, <code>dd</code> to a device, fork bombs, <code>curl | bash</code>, env uploads, reverse shells, log tampering, <code>git add .env</code>, plus <code>DROP</code>, <code>TRUNCATE</code> and <code>DELETE/UPDATE</code> without a <code>WHERE</code>.</p>
+          <div class="count"><span data-count-category="command">19</span> shell · <span data-count-category="sql">12</span> SQL rules</div>
+          <ul class="rule-sample" data-sample="command"></ul>
+        </article>
+        <article class="card">
+          <div class="icon-box blue" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 14l4-4 3 3 5-5"/><path d="M14 8h4v4"/><path d="M4 20h16"/></svg>
+          </div>
+          <h3>Token &amp; spend circuit breaker</h3>
+          <p>A per-model price table, session and calendar-day budgets in a local ledger, and a hard cutoff: the next call is refused with exit code 2 instead of quietly costing $400 in a retry loop.</p>
+          <div class="count"><b>10</b> models priced · budgets in <code>policy.json</code></div>
+          <ul class="rule-sample" data-sample="spend"></ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ LIVE DEMO ============================ -->
+  <section id="demo" class="tester">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Interactive — runs in your browser</div>
+        <h2>Try the rule engine on your own payload</h2>
+        <p>This page loads <code>rules.json</code> and evaluates it with the same logic as the Python CLI. Nothing you type leaves the browser; there is no server on this page.</p>
+      </div>
+
+      <div class="tester-shell">
+        <div class="tester-left">
+          <div class="tester-tabs" role="tablist">
+            <button class="tab active" data-tab="text" role="tab">Secrets &amp; PII</button>
+            <button class="tab" data-tab="command" role="tab">Shell command</button>
+            <button class="tab" data-tab="sql" role="tab">SQL</button>
+            <button class="tab" data-tab="spend" role="tab">Spend breaker</button>
+          </div>
+
+          <div class="pane active" data-pane="text">
+            <textarea id="input" spellcheck="false" aria-label="Payload to scan"></textarea>
+            <div class="chips" data-chips="text"></div>
+            <div class="tester-actions">
+              <span>Scans as text · <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> to block-test</span>
+            </div>
+          </div>
+
+          <div class="pane" data-pane="command">
+            <textarea id="input-cmd" spellcheck="false" aria-label="Shell command to check"></textarea>
+            <div class="chips" data-chips="command"></div>
+            <div class="tester-actions"><span>Scans as shell · exit code is what your CI sees</span></div>
+          </div>
+
+          <div class="pane" data-pane="sql">
+            <textarea id="input-sql" spellcheck="false" aria-label="SQL to check"></textarea>
+            <div class="chips" data-chips="sql"></div>
+            <div class="tester-actions"><span>Statement-scoped: <code>DELETE … WHERE</code> passes, <code>DELETE FROM t;</code> does not</span></div>
+          </div>
+
+          <div class="pane" data-pane="spend">
+            <div class="spend-grid">
+              <div class="field">
+                <label for="sp-model">Model</label>
+                <select id="sp-model"></select>
+              </div>
+              <div class="field">
+                <label for="sp-budget">Session budget (USD)</label>
+                <input id="sp-budget" type="number" min="0.01" step="0.5" value="2" />
+              </div>
+              <div class="field">
+                <label for="sp-in">Input tokens / call</label>
+                <input id="sp-in" type="number" min="0" step="1000" value="120000" />
+              </div>
+              <div class="field">
+                <label for="sp-out">Output tokens / call</label>
+                <input id="sp-out" type="number" min="0" step="500" value="8000" />
+              </div>
+              <div class="field">
+                <label for="sp-calls">Calls in the retry loop</label>
+                <input id="sp-calls" type="number" min="1" step="1" value="12" />
+              </div>
+              <div class="field">
+                <label for="sp-cache">Cache reads / call</label>
+                <input id="sp-cache" type="number" min="0" step="1000" value="40000" />
+              </div>
+            </div>
+            <div class="tester-actions"><span>Same price table and cutoff math as <code>agentguard spend charge</code></span></div>
+          </div>
+        </div>
+
+        <div class="tester-right">
+          <div class="pane active" data-out="text">
+            <div class="verdict allow" id="v-text"><span class="vbadge">ALLOW</span><span class="vmeta">exit <b>0</b> · no rule matched</span></div>
+            <div class="block-title">Findings</div>
+            <div class="findings" id="f-text"></div>
+            <div class="block-title">Redacted output <span class="small">(what a log would keep)</span></div>
+            <pre class="out" id="r-text"></pre>
+            <div class="block-title">JSON <span class="small">(<code>--json</code>)</span></div>
+            <pre class="out" id="j-text"></pre>
+          </div>
+          <div class="pane" data-out="command">
+            <div class="verdict allow" id="v-command"><span class="vbadge">ALLOW</span><span class="vmeta">exit <b>0</b></span></div>
+            <div class="block-title">Findings</div>
+            <div class="findings" id="f-command"></div>
+            <div class="block-title">Redacted output</div>
+            <pre class="out" id="r-command"></pre>
+            <div class="block-title">JSON</div>
+            <pre class="out" id="j-command"></pre>
+          </div>
+          <div class="pane" data-out="sql">
+            <div class="verdict allow" id="v-sql"><span class="vbadge">ALLOW</span><span class="vmeta">exit <b>0</b></span></div>
+            <div class="block-title">Findings</div>
+            <div class="findings" id="f-sql"></div>
+            <div class="block-title">Redacted output</div>
+            <pre class="out" id="r-sql"></pre>
+            <div class="block-title">JSON</div>
+            <pre class="out" id="j-sql"></pre>
+          </div>
+          <div class="pane" data-out="spend">
+            <div class="spend-out">
+              <div class="spend-line"><span>Cost per call</span><b id="sp-cost">$0.0000</b></div>
+              <div class="spend-line"><span>Loop total <span id="sp-total-calls">(12 calls)</span></span><b id="sp-total">$0.0000</b></div>
+              <div class="meter" id="sp-meter"><i></i></div>
+              <div class="spend-line"><span>Session budget</span><b id="sp-limit">$2.00</b></div>
+              <div class="cut" id="sp-cut">—</div>
+              <div class="spend-line"><span>Same loop with no guard</span><b id="sp-unguarded">$0.0000</b></div>
+              <div class="cut" id="sp-saving">—</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="selftest" id="selftest">
+        <span class="pill" id="selftest-pill">running</span>
+        <span id="selftest-text">checking this page against the Python reference…</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ RULEBOOK ============================ -->
+  <section id="rules">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">The rulebook</div>
+        <h2>Every rule, with its severity and action</h2>
+        <p>Shipped in <a href="https://github.com/rhrjgkrwk/agentguard/blob/main/src/agentguard/data/rules.json" target="_blank" rel="noopener">rules.json</a>. Override any action, disable a rule, or add your own detectors in <code>policy.json</code>.</p>
+      </div>
+      <div class="rule-tools">
+        <input id="rule-search" type="search" placeholder="filter by id, name or message — e.g. aws, where, rrn" aria-label="Filter rules" />
+        <div class="chips" id="rule-filters">
+          <button class="chip active" data-cat="all">all</button>
+          <button class="chip" data-cat="secret">secret</button>
+          <button class="chip" data-cat="pii">pii</button>
+          <button class="chip" data-cat="command">command</button>
+          <button class="chip" data-cat="sql">sql</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>rule</th><th>where</th><th>severity</th><th>action</th><th>what it catches</th></tr></thead>
+          <tbody id="rule-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ INSTALL ============================ -->
+  <section id="install">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Install</div>
+        <h2>Wired into your agent in about two minutes</h2>
+        <p>Python 3.9+, no runtime dependencies. The core is MIT-licensed and stays local — the audit log is a file you can read with <code>tail</code>.</p>
+      </div>
+      <div class="install-grid">
+        <div class="code-card">
+          <div class="chead"><span>1 · install</span><button class="copy" data-copy="pipx install agentguard">copy</button></div>
+          <pre><span class="c"># isolated CLI (recommended)</span>
+pipx install agentguard
+<span class="c"># or inside a virtualenv</span>
+pip install agentguard
+
+agentguard init
+agentguard demo</pre>
+        </div>
+        <div class="code-card">
+          <div class="chead"><span>2 · claude code hook</span><button class="copy" data-copy="agentguard init --claude-settings ~/.claude/settings.json">copy</button></div>
+          <pre><span class="c"># merges the hook, keeps a .bak</span>
+agentguard init --claude-settings ~/.claude/settings.json
+
+<span class="c"># or paste into settings.json</span>
+{
+  "hooks": {
+    "PreToolUse": [{
+      "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*",
+      "hooks": [{ "type": "command",
+                  "command": "agentguard hook claude" }]
+    }]
+  }
+}</pre>
+        </div>
+        <div class="code-card">
+          <div class="chead"><span>3 · mcp proxy</span><button class="copy" data-copy="agentguard mcp -- npx -y @modelcontextprotocol/server-github">copy</button></div>
+          <pre><span class="c"># any MCP server, guarded</span>
+agentguard mcp --model claude-sonnet-4-5 \
+  -- npx -y @modelcontextprotocol/server-github
+
+<span class="c"># what it does to the traffic</span>
+<span class="g">✓</span> redacts secrets in tool results
+<span class="g">✓</span> refuses calls whose args hold a key
+<span class="y">!</span> prices every response
+<span class="r">✕</span> cuts the budget off at the limit</pre>
+        </div>
+        <div class="code-card">
+          <div class="chead"><span>4 · shell, CI, anything</span><button class="copy" data-copy="agentguard check -c &quot;rm -rf /&quot; || echo blocked">copy</button></div>
+          <pre><span class="c"># exit 2 = blocked, 0 = allowed</span>
+agentguard check -c <span class="y">"rm -rf /"</span>
+<span class="r">BLOCK  exit=2  [cmd.rm_rf_root]</span>
+
+agentguard check -s <span class="y">"DELETE FROM customers;"</span>
+<span class="r">BLOCK  exit=2  [sql.delete_no_where]</span>
+
+agentguard run -- make deploy   <span class="c"># check, then exec</span>
+agentguard audit stats --json</pre>
+        </div>
+      </div>
+      <ol class="install-steps">
+        <li>Test the hook by hand: <code>agentguard hook claude &lt; examples/pre-tool-use-block.json</code> → exit 2.</li>
+        <li>Budgets live in <code>~/.agentguard/policy.json</code>: <code>agentguard spend budget --session 2 --daily 10</code>.</li>
+        <li>Every decision is appended to <code>~/.agentguard/audit.jsonl</code> (mode 0600, rotated at 8 MB).</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ============================ PRICING ============================ -->
+  <section id="pricing">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Pricing</div>
+        <h2>The guard is free. The team brain is the product.</h2>
+        <p>The CLI, every rule and the local audit log are MIT and free forever. Pro and Team add the parts a team cannot run on one laptop: shared policy, retention, alerting and finance/SOC rule packs.</p>
+      </div>
+      <div class="plans">
+        <article class="plan">
+          <div class="plan-note">open source · MIT</div>
+          <h3>Free</h3>
+          <div class="price">$0</div>
+          <p class="desc">For one developer who wants the guard today.</p>
+          <ul>
+            <li>All <b data-count-total>57</b> rules, no telemetry</li>
+            <li>CLI, Claude Code hook, MCP proxy</li>
+            <li>Local audit log + spend breaker</li>
+            <li>Custom rules and policy overrides</li>
+            <li>Community support on GitHub</li>
+          </ul>
+          <a class="btn btn-ghost" href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">Install now</a>
+        </article>
+
+        <article class="plan featured">
+          <span class="ptag">early access</span>
+          <div class="plan-note">per developer / month</div>
+          <h3>Pro</h3>
+          <div class="price">$19 <small>/ dev / mo</small></div>
+          <p class="desc">For the developer whose agent touches production.</p>
+          <ul>
+            <li>Everything in Free</li>
+            <li>Hosted audit trail, 90-day retention</li>
+            <li>Slack / Telegram anomaly alerts</li>
+            <li>Budget policies synced across machines</li>
+            <li>Finance &amp; SOC 2 rule packs</li>
+            <li>Incident export for reviews</li>
+          </ul>
+          <a class="btn btn-primary" href="#waitlist" data-plan="Pro - $19 per developer / month">Join Pro early access</a>
+        </article>
+
+        <article class="plan">
+          <div class="plan-note">per team / month</div>
+          <h3>Team <span class="soon">soon</span></h3>
+          <div class="price">$79 <small>/ team / mo</small></div>
+          <p class="desc">For platform teams enforcing one policy on everyone.</p>
+          <ul>
+            <li>Everything in Pro, up to 10 seats</li>
+            <li>Central policy push + drift detection</li>
+            <li>Per-repo rule packs and exceptions</li>
+            <li>SIEM / webhook event stream</li>
+            <li>SSO-ready access and audit exports</li>
+          </ul>
+          <a class="btn btn-ghost" href="#waitlist" data-plan="Team - $79 per team / month">Request Team access</a>
+        </article>
+      </div>
+      <p class="small" style="margin-top:14px;color:var(--muted-2)">
+        Pro and Team are in development — the buttons add you to the early-access list, they do not charge anything.
+        No card is collected on this page.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============================ FAQ ============================ -->
+  <section>
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Straight answers</div>
+        <h2>Before you wire it into a real repository</h2>
+      </div>
+      <div class="faq">
+        <details open>
+          <summary>Does my code or my prompts leave the machine?</summary>
+          <p>No. The CLI, the hook and the proxy are local processes; rules ship inside the package and nothing is uploaded. The only file written is <code>~/.agentguard/audit.jsonl</code>, and it stores masked excerpts plus a SHA-256 of the payload — never the raw secret.</p>
+        </details>
+        <details>
+          <summary>Won't regex rules miss things or cry wolf?</summary>
+          <p>Both are possible, and the README says so. Findings are validated before they fire (Luhn for cards, mod-11 for Korean RRN, mod-97 for IBAN, placeholder suppression), and every rule can be retuned per action or allowlisted by regex. Base64-encoded or string-concatenated secrets can still slip through: it is a safety net for a fast agent, not a proof.</p>
+        </details>
+        <details>
+          <summary>How does the spend cutoff actually stop a loop?</summary>
+          <p>Every charge is appended to the ledger, so session and day totals survive across processes. When the next call would cross the limit, <code>agentguard spend charge</code> exits 2 without recording it, and the hook/proxy refuses the tool call. Your driver script decides whether to stop, retry with a smaller prompt, or ask a human.</p>
+        </details>
+        <details>
+          <summary>What is actually shipping on Day 2?</summary>
+          <p>PyPI and npm distribution, a GitHub Action that fails CI on a blocked diff, Cursor/Windsurf hook adapters, and the hosted Pro layer (audit retention, Slack alerts). Star the repo to follow the changelog.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ WAITLIST ============================ -->
+  <section id="waitlist" class="waitlist">
+    <div class="wrap">
+      <div class="waitlist-grid">
+        <div>
+          <div class="kicker">Early access</div>
+          <h2>Get the guard, or get on the list for the cloud layer</h2>
+          <p class="lede" style="font-size:16px">
+            The open-source core is installable right now. The hosted Pro/Team layer — shared policy, audit retention,
+            anomaly alerts — opens in early access. One email when it is ready; nothing else.
+          </p>
+          <ul class="wl-list">
+            <li>We ask what your agent broke, because that decides which rule pack ships first.</li>
+            <li>Responses go to a private form; no third-party trackers on this page.</li>
+            <li>Prefer code to forms? <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">Watch the repo</a> instead.</li>
+          </ul>
+        </div>
+
+        <form class="wl-form" id="wl-form"
+              action="https://docs.google.com/forms/d/e/1FAIpQLSe7ircvSIO1n5SMTEp4YFDCk8AKqidaRPT7N5Ph_oxT5Y-5RQ/formResponse"
+              method="POST" target="wl-sink" novalidate>
+          <div class="field">
+            <label for="wl-email">Work email <span aria-hidden="true">*</span></label>
+            <input id="wl-email" name="entry.392425350" type="email" required placeholder="you@company.com" autocomplete="email" />
+          </div>
+          <div class="wl-row">
+            <div class="field">
+              <label for="wl-team">Team size</label>
+              <select id="wl-team" name="entry.1348656096">
+                <option value="Just me">Just me</option>
+                <option value="2-10">2–10 engineers</option>
+                <option value="11-50">11–50</option>
+                <option value="51+">51+</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="wl-plan">Plan interest</label>
+              <select id="wl-plan" name="entry.569188874">
+                <option value="Free (open-source CLI)">Free (open source)</option>
+                <option value="Pro - $19 per developer / month">Pro — $19/dev/mo</option>
+                <option value="Team - $79 per team / month">Team — $79/team/mo</option>
+                <option value="Not sure yet">Not sure yet</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="wl-break">What has your agent broken or leaked?</label>
+            <textarea id="wl-break" name="entry.1084167535" placeholder="e.g. dropped a staging table twice, pasted a Stripe key into a commit"></textarea>
+          </div>
+          <div class="field">
+            <label for="wl-gh">GitHub handle <span class="small">(optional)</span></label>
+            <input id="wl-gh" name="entry.436534611" type="text" placeholder="octocat" />
+          </div>
+          <input class="hp" type="text" name="bot-field" tabindex="-1" autocomplete="off" aria-hidden="true" />
+          <input type="hidden" name="fvv" value="1" />
+          <input type="hidden" name="pageHistory" value="0" />
+          <button class="btn btn-primary" type="submit" id="wl-submit">Request early access</button>
+          <div class="wl-note">No card, no charge. We reply to the address you enter.</div>
+          <div class="wl-done" id="wl-done" role="status">
+            <b>You are on the list.</b> We will email you once when the hosted layer opens.
+            If nothing arrives in a minute, the form was blocked by your browser —
+            <a href="https://docs.google.com/forms/d/e/1FAIpQLSe7ircvSIO1n5SMTEp4YFDCk8AKqidaRPT7N5Ph_oxT5Y-5RQ/viewform" target="_blank" rel="noopener">open the form directly</a>.
+          </div>
+        </form>
+        <iframe name="wl-sink" id="wl-sink" title="waitlist submission" style="display:none"></iframe>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>AgentGuard · MIT · built for agents that run unattended</span>
+    <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub</a>
+    <a href="https://github.com/rhrjgkrwk/agentguard/blob/main/src/agentguard/data/rules.json" target="_blank" rel="noopener">rules.json</a>
+    <a href="https://github.com/rhrjgkrwk/agentguard/blob/main/README.md" target="_blank" rel="noopener">Docs</a>
+    <span class="spacer"></span>
+    <span class="small">Not affiliated with Anthropic, OpenAI or Cursor. This page is static; the demo runs locally.</span>
+  </div>
+</footer>
+
+<script src="rules.js"></script>
+<script src="parity.json.js"></script>
+<script src="assets/engine.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

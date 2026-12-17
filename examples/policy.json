@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "strict_warn": false,
+  "budgets": {
+    "session_usd": 2.0,
+    "daily_usd": 10.0,
+    "warn_at": 0.75
+  },
+  "hook": {
+    "warn_permission": "ask"
+  },
+  "pricing": {
+    "models": {
+      "my-self-hosted-70b": { "input": 0.2, "output": 0.6 }
+    }
+  },
+  "overrides": {
+    "pii.email": { "action": "warn", "severity": "low" },
+    "cmd.git_force_push": { "action": "warn" },
+    "sql.union_select": { "action": "allow" }
+  },
+  "disabled": ["cmd.git_clean"],
+  "allowlist": ["@example\\.(com|org)", "sk-test-your-key"],
+  "extra_detectors": [
+    {
+      "id": "custom.internal_host",
+      "name": "Internal hostname",
+      "category": "secret",
+      "context": "any",
+      "severity": "high",
+      "action": "block",
+      "regex": "\\b[a-z0-9-]+\\.internal\\.corp\\b",
+      "message": "internal hostname leaked outside the network"
+    }
+  ]
+}
