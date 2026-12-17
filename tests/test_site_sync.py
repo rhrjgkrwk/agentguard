@@ -58,7 +58,8 @@ def test_page_has_the_required_product_sections():
     checks = {
         "interactive tester": 'id="demo"',
         "rulebook": 'id="rule-rows"',
-        "install guide": "pipx install https://rhrjgkrwk.github.io/agentguard/downloads/",
+        "install guide (github)": "git+https://github.com/rhrjgkrwk/agentguard.git",
+        "install guide (wheel)": "https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl",
         "claude code hook": "agentguard hook claude",
         "mcp proxy": "agentguard mcp",
         "pro price": "$19",
@@ -76,7 +77,9 @@ def test_wheel_is_published_and_linked():
     assert wheel.exists(), "build it with: python -m pip wheel . -w dist --no-deps && cp dist/*.whl docs/downloads/"
     html = (DOCS / "index.html").read_text(encoding="utf-8")
     assert wheel.name in html
-    assert "pipx install https://rhrjgkrwk.github.io/agentguard/downloads/" in html
+    assert "pipx install" in html
+    assert "https://rhrjgkrwk.github.io/agentguard/downloads/" in html
+    assert "https://github.com/rhrjgkrwk/agentguard" in html
 
 
 def test_waitlist_form_posts_to_every_question():

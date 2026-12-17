@@ -4,11 +4,17 @@
 three ways an autonomous agent hurts a team: it leaks a secret, it runs a destructive
 command, or it burns a month of budget in one retry loop.
 
+[Source on GitHub](https://github.com/rhrjgkrwk/agentguard) ·
+[Landing page](https://rhrjgkrwk.github.io/agentguard/)
+
 ```bash
-# wheel hosted on the project page (no account, no PyPI wait)
-pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl
+# straight from GitHub
+pip install git+https://github.com/rhrjgkrwk/agentguard.git
 agentguard init                  # writes ~/.agentguard/policy.json + wiring snippets
 agentguard demo                  # 8 sample payloads, verdicts in your terminal
+
+# or the wheel hosted on the project page (no account, no PyPI wait)
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl
 ```
 
 Works with Claude Code (PreToolUse hook), any MCP client (stdio proxy), and plain shell
@@ -31,12 +37,18 @@ Every decision lands in `~/.agentguard/audit.jsonl`. No account, no network call
 ## Install
 
 ```bash
+# from GitHub (source)
+pip install git+https://github.com/rhrjgkrwk/agentguard.git
+
 # from the hosted wheel (works today)
 pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl
 
 # inside a virtualenv
 pip install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl
 ```
+
+Repository: [github.com/rhrjgkrwk/agentguard](https://github.com/rhrjgkrwk/agentguard) ·
+Landing page: [rhrjgkrwk.github.io/agentguard](https://rhrjgkrwk.github.io/agentguard/)
 
 Python 3.9+. No runtime dependencies (41 KB wheel). From a checkout: `pip install -e .`
 
