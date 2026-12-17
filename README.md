@@ -208,7 +208,7 @@ src/agentguard/
   data/rules.json  the rules (single source of truth)
 docs/              GitHub Pages landing page + interactive rule tester
 examples/          ready-to-paste configs
-tests/             300 tests (pytest)
+tests/             376 tests (pytest)
 ```
 
 ## Limitations (honest list)
