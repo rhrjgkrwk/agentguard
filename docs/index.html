@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://rhrjgkrwk.github.io/agentguard/" />
 <meta name="twitter:card" content="summary" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2335e08a'/%3E%3Cpath d='M16 6l8 3v7c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V9l8-3z' fill='%23071310'/%3E%3C/svg%3E" />
-<link rel="stylesheet" href="assets/site.css?v=0.1.0-1" />
+<link rel="stylesheet" href="assets/site.css?v=0.2.0-1" />
 </head>
 <body>
 
@@ -27,8 +27,10 @@
     </a>
     <nav class="nav-links">
       <a href="#demo">Live demo</a>
+      <a href="#video">60s demo</a>
       <a href="#rules">Rules</a>
       <a href="#install">Install</a>
+      <a href="#action">GitHub Action</a>
       <a href="#pricing">Pricing</a>
       <a href="rules.json" target="_blank" rel="noopener">rules.json ↗</a>
       <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub ↗</a>
@@ -52,6 +54,7 @@
         </p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#demo">Test the rule engine <small>↓ no install</small></a>
+          <a class="btn btn-ghost" href="#video">▶ Watch 60s demo</a>
           <a class="btn btn-ghost" href="rules.json" target="_blank" rel="noopener">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 2h6l3 3v9H5z"/><path d="M8 6h3M8 9h3M5 12h6"/></svg>
             Read rules.json
@@ -112,6 +115,34 @@
           <div class="count"><b>10</b> models priced · budgets in <code>policy.json</code></div>
           <ul class="rule-sample" data-sample="spend"></ul>
         </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ DEMO VIDEO ============================ -->
+  <section id="video">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">60-second walkthrough</div>
+        <h2>Watch the guard stop three real incidents</h2>
+        <p>An agent tries <code>rm -rf /</code>, <code>DROP TABLE</code>, and commits a live key. One <code>agentguard init --claude</code> later, every tool call is denied with exit 2 before it executes and lands in <code>~/.agentguard/audit.jsonl</code>.</p>
+      </div>
+      <figure class="video-card">
+        <video controls preload="metadata" playsinline poster="assets/demo-poster.jpg" width="1280" height="720">
+          <source src="assets/demo.mp4" type="video/mp4" />
+          Your browser cannot play this video — <a href="assets/demo.mp4">download the MP4</a>.
+        </video>
+        <figcaption>
+          Recorded on the real 0.2.0 CLI: 57 rules · 0 runtime dependencies · exit 2 = blocked ·
+          0.03 ms engine decision (~68 ms CLI wall time incl. Python startup) · every decision appended to <code>~/.agentguard/audit.jsonl</code> (mode 0600, masked excerpt + SHA-256, never the raw secret).
+        </figcaption>
+      </figure>
+      <div class="video-meta">
+        <span class="action-badge">0:00 three agent incidents</span>
+        <span class="action-badge">0:10 pipx install + agentguard init --claude</span>
+        <span class="action-badge">0:20 hook + check exit 2 · audit log</span>
+        <span class="action-badge">0:31 GitHub Action scan-diff on a PR</span>
+        <span class="action-badge">0:40 live URL</span>
       </div>
     </div>
   </section>
@@ -267,27 +298,35 @@
       <div class="section-head">
         <div class="kicker">Install</div>
         <h2>Wired into your agent in about two minutes</h2>
-        <p>Python 3.9+, no runtime dependencies. Install straight from <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub</a>, or use the 41 KB wheel served from this page — the install works today without waiting for the PyPI release; the audit log is a file you can read with <code>tail</code>.</p>
+        <p>Python 3.9+, no runtime dependencies. Install straight from <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub</a>, or use the 51 KB wheel served from this page — the install works today without waiting for the PyPI release; the audit log is a file you can read with <code>tail</code>.</p>
       </div>
       <div class="install-grid">
         <div class="code-card">
-          <div class="chead"><span>1 · install</span><button class="copy" data-copy="pip install git+https://github.com/rhrjgkrwk/agentguard.git && agentguard init && agentguard demo">copy</button></div>
+          <div class="chead"><span>1 · install + one-command onboarding</span><button class="copy" data-copy="pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl && agentguard init --claude && agentguard demo">copy</button></div>
           <pre><span class="c"># from GitHub (source)</span>
 pip install <span class="g">git+https://github.com/rhrjgkrwk/agentguard.git</span>
 <span class="c"># wheel hosted on this page — no account needed</span>
-pipx install <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl</span>
+pipx install <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl</span>
 <span class="c"># or inside a virtualenv</span>
-pip install  <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl</span>
+pip install  <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl</span>
 
-<span class="c"># then wire it into the agent</span>
-agentguard init && agentguard demo</pre>
+<span class="c"># one command: policy + Claude Code hook (idempotent, backup kept)</span>
+agentguard init --claude
+agentguard demo</pre>
         </div>
         <div class="code-card">
-          <div class="chead"><span>2 · claude code hook</span><button class="copy" data-copy="agentguard init --claude-settings ~/.claude/settings.json">copy</button></div>
-          <pre><span class="c"># merges the hook, keeps a .bak</span>
-agentguard init --claude-settings ~/.claude/settings.json
+          <div class="chead"><span>2 · claude code hook</span><button class="copy" data-copy="agentguard init --claude">copy</button></div>
+          <pre><span class="c"># merges the hook into ~/.claude/settings.json, keeps a .bak</span>
+agentguard init --claude
 
-<span class="c"># or paste into settings.json</span>
+<span class="c"># preview the merge first / pick another file</span>
+agentguard init --claude --dry-run
+agentguard init --claude --settings-path ~/.claude/settings.json
+
+<span class="c"># optional: commit a project policy as .agentguard.json</span>
+agentguard init --policy
+
+<span class="c"># hook added (existing hooks preserved, never duplicated)</span>
 {
   "hooks": {
     "PreToolUse": [{
@@ -311,13 +350,17 @@ agentguard mcp --model claude-sonnet-4-5 \
 <span class="r">✕</span> cuts the budget off at the limit</pre>
         </div>
         <div class="code-card">
-          <div class="chead"><span>4 · shell, CI, anything</span><button class="copy" data-copy="agentguard check -c &quot;rm -rf /&quot; || echo blocked">copy</button></div>
+          <div class="chead"><span>4 · shell, CI, anything</span><button class="copy" data-copy="agentguard scan-diff --base main">copy</button></div>
           <pre><span class="c"># exit 2 = blocked, 0 = allowed</span>
 agentguard check -c <span class="y">"rm -rf /"</span>
 <span class="r">BLOCK  exit=2  [cmd.rm_rf_root]</span>
 
 agentguard check -s <span class="y">"DELETE FROM customers;"</span>
 <span class="r">BLOCK  exit=2  [sql.delete_no_where]</span>
+
+<span class="c"># PR diff: scans only the lines the diff adds</span>
+agentguard scan-diff --base main
+<span class="r">  BLOCK src/config.py:3  [secret.aws_access_key_id]  AKIA…MPLE</span>
 
 agentguard run -- make deploy   <span class="c"># check, then exec</span>
 agentguard audit stats --json</pre>
@@ -326,8 +369,59 @@ agentguard audit stats --json</pre>
       <ol class="install-steps">
         <li>Test the hook by hand: <code>agentguard hook claude &lt; examples/pre-tool-use-block.json</code> → exit 2.</li>
         <li>Budgets live in <code>~/.agentguard/policy.json</code>: <code>agentguard spend budget --session 2 --daily 10</code>.</li>
+        <li>A committed <code>.agentguard.json</code> in a repo (written by <code>agentguard init --policy</code>) takes precedence over the per-user policy for every command run from that directory.</li>
         <li>Every decision is appended to <code>~/.agentguard/audit.jsonl</code> (mode 0600, rotated at 8 MB).</li>
       </ol>
+    </div>
+  </section>
+
+  <!-- ============================ GITHUB ACTION ============================ -->
+  <section id="action">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">GitHub Action · <code>uses: rhrjgkrwk/agentguard@main</code></div>
+        <h2>Block the secret before it is merged, not after it leaks</h2>
+        <p><code>agentguard scan-diff</code> parses the pull request diff, keeps only the added (<code>+</code>) lines, and runs the same 57 rules on them. The composite action installs the CLI from the pinned commit and fails the job with exit 2 when a secret, PII or destructive SQL/shell line is added.</p>
+      </div>
+      <div class="install-grid">
+        <div class="code-card">
+          <div class="chead"><span>.github/workflows/agentguard.yml</span><button class="copy" data-copy="- uses: actions/checkout@v4&#10;  with: { fetch-depth: 0 }&#10;- uses: rhrjgkrwk/agentguard@main&#10;  with: { strict-warn: 'false' }">copy</button></div>
+          <pre><span class="c"># add to any repository — PRs and pushes are gated</span>
+name: agentguard
+on: [pull_request, push]
+permissions: { contents: read }
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: <span class="g">rhrjgkrwk/agentguard@main</span>
+        <span class="c"># optional inputs: base, strict-warn, args, python-version</span></pre>
+        </div>
+        <div class="code-card">
+          <div class="chead"><span>same engine locally · exit 2 = blocked</span><button class="copy" data-copy="agentguard scan-diff --base main">copy</button></div>
+          <pre><span class="c"># added lines only · file:line · rule id · masked match</span>
+$ agentguard scan-diff --base main
+<span class="r">BLOCK  exit=2  added=2  files=2</span>
+  <span class="r">BLOCK db/migrate.sql:2  [sql.delete_no_where] high/block  DELETE FROM</span>
+  <span class="y">WARN  src/config.py:3   [secret.env_plaintext] medium/warn  STRIPE…J9k</span>
+  <span class="r">BLOCK src/config.py:3   [secret.stripe_key] critical/block  sk_liv…nJ9k</span>
+
+3 finding(s) · 2 block · 1 warn · exit 2
+
+<span class="c"># other sources: --staged (git diff --cached), --stdin (any diff)</span>
+$ git diff | agentguard scan-diff --stdin --json</pre>
+        </div>
+      </div>
+      <div class="video-meta">
+        <span class="action-badge">--base REF · REF...HEAD, merge-base aware</span>
+        <span class="action-badge">--staged · working index</span>
+        <span class="action-badge">--stdin · pipe any unified diff</span>
+        <span class="action-badge">--strict-warn · warn = exit 2</span>
+        <span class="action-badge">policy-aware · .agentguard.json / ~/.agentguard/policy.json</span>
+      </div>
     </div>
   </section>
 
@@ -415,8 +509,12 @@ agentguard audit stats --json</pre>
           <p>Every charge is appended to the ledger, so session and day totals survive across processes. When the next call would cross the limit, <code>agentguard spend charge</code> exits 2 without recording it, and the hook/proxy refuses the tool call. Your driver script decides whether to stop, retry with a smaller prompt, or ask a human.</p>
         </details>
         <details>
-          <summary>What is actually shipping on Day 2?</summary>
-          <p>PyPI and npm distribution, a GitHub Action that fails CI on a blocked diff, Cursor/Windsurf hook adapters, and the hosted Pro layer (audit retention, Slack alerts). The <a href="#changelog">shipping log</a> lists exactly what is in 0.1.0 and what is next.</p>
+          <summary>Does scan-diff scan the whole repository?</summary>
+          <p>No. It parses a unified diff (<code>git diff</code>, <code>--staged</code>, <code>--base REF</code> or <code>--stdin</code>) and evaluates only the added lines, reporting <code>file:line</code>, rule id, severity and a masked match. Removed lines are ignored, warn-level findings exit 0 unless <code>--strict-warn</code> is set, and a committed <code>.agentguard.json</code> project policy applies to every run from that directory.</p>
+        </details>
+        <details>
+          <summary>What is shipping next after 0.2.0?</summary>
+          <p>0.2.0 shipped the one-command <code>agentguard init --claude</code>, <code>agentguard scan-diff</code>, the composite GitHub Action (<code>uses: rhrjgkrwk/agentguard@main</code>) and the 60-second demo. Next: PyPI/npm distribution, Cursor/Windsurf hook adapters, and the hosted Pro layer (audit retention, Slack alerts). The <a href="#changelog">shipping log</a> lists exactly what is in each release.</p>
         </details>
       </div>
     </div>
@@ -427,24 +525,24 @@ agentguard audit stats --json</pre>
     <div class="wrap">
       <div class="section-head">
         <div class="kicker">Shipping log</div>
-        <h2>What is actually in 0.1.0</h2>
+        <h2>What is actually in 0.2.0</h2>
         <p>Written down so the next version is measured against something instead of a feeling.</p>
       </div>
       <div class="grid-3">
         <article class="card">
+          <div class="count">0.2.0 · 2026-12-18</div>
+          <h3>Shipped</h3>
+          <p>One-command onboarding <code>agentguard init --claude</code> (merges the PreToolUse hook into existing settings, keeps a backup, never duplicates, <code>--dry-run</code>, <code>--policy</code> project file); <code>agentguard scan-diff</code> (<code>--base</code>, <code>--staged</code>, <code>--stdin</code>); the composite <a href="https://github.com/rhrjgkrwk/agentguard/blob/main/action.yml" target="_blank" rel="noopener">GitHub Action</a>; a 47.5-second demo video; 412 automated tests; 57 rules unchanged and still pinned to the browser engine by 146 parity cases.</p>
+        </article>
+        <article class="card">
           <div class="count">0.1.0 · 2026-12-17</div>
           <h3>Shipped</h3>
-          <p>57 rules across secrets, PII, shell and SQL; the CLI; the Claude Code PreToolUse hook; the MCP proxy with result redaction; the spend breaker with session/day budgets; the local audit log; 376 automated tests; this page's browser engine, pinned to the CLI by 64 parity scenarios.</p>
+          <p>57 rules across secrets, PII, shell and SQL; the CLI; the Claude Code PreToolUse hook; the MCP proxy with result redaction; the spend breaker with session/day budgets; the local audit log; this page's browser engine, pinned to the CLI by 64 parity scenarios.</p>
         </article>
         <article class="card">
           <div class="count">next</div>
-          <h3>Distribution</h3>
-          <p>The 0.1.0 wheel is hosted on this page and installs with <code>pipx</code> or <code>pip</code> today. Next: the same artifact on PyPI and npm, a GitHub Action that fails CI when an agent diff carries a secret, and Cursor/Windsurf hook adapters.</p>
-        </article>
-        <article class="card">
-          <div class="count">next</div>
-          <h3>The paid layer</h3>
-          <p>Hosted audit retention, Slack/Telegram anomaly alerts, central policy push and finance/SOC 2 rule packs. That is what the Pro and Team plans pay for, and what the early-access form measures demand for.</p>
+          <h3>Distribution + the paid layer</h3>
+          <p>PyPI and npm distribution, Cursor/Windsurf hook adapters, and the hosted Pro/Team layer: audit retention, Slack/Telegram anomaly alerts, central policy push and finance/SOC 2 rule packs. That is what the early-access form measures demand for.</p>
         </article>
       </div>
     </div>
@@ -526,7 +624,8 @@ agentguard audit stats --json</pre>
     <span>AgentGuard · MIT · built for agents that run unattended</span>
     <a href="rules.json" target="_blank" rel="noopener">rules.json</a>
     <a href="parity.json" target="_blank" rel="noopener">parity fixtures</a>
-    <a href="downloads/agentguard-0.1.0-py3-none-any.whl">wheel 41 KB</a>
+    <a href="downloads/agentguard-0.2.0-py3-none-any.whl">wheel 51 KB</a>
+    <a href="assets/demo.mp4">60s demo (0.7 MB)</a>
     <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub ↗</a>
     <a href="#install">Install</a>
     <a href="#pricing">Pricing</a>
@@ -537,7 +636,7 @@ agentguard audit stats --json</pre>
 
 <script src="rules.js"></script>
 <script src="parity.json.js"></script>
-<script src="assets/engine.js?v=0.1.0-1"></script>
-<script src="assets/app.js?v=0.1.0-1"></script>
+<script src="assets/engine.js?v=0.2.0-1"></script>
+<script src="assets/app.js?v=0.2.0-1"></script>
 </body>
 </html>

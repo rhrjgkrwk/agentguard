@@ -16,11 +16,19 @@ from typing import Any, Dict, List, Optional
 from .rules import RuleSet, load_rules_data
 
 
+PROJECT_POLICY_NAME = ".agentguard.json"
+
+
 def default_home() -> Path:
     override = os.environ.get("AGENTGUARD_HOME")
     if override:
         return Path(override).expanduser()
     return Path.home() / ".agentguard"
+
+
+def project_policy_path(directory: Optional[Path] = None) -> Path:
+    """The per-repository policy ``agentguard init --policy`` writes: ``./.agentguard.json``."""
+    return (Path(directory) if directory else Path.cwd()) / PROJECT_POLICY_NAME
 
 
 @dataclass
@@ -33,7 +41,13 @@ class Policy:
     @classmethod
     def load(cls, path: Optional[Path] = None, home: Optional[Path] = None) -> "Policy":
         resolved_home = Path(home) if home else default_home()
-        target = Path(path) if path else resolved_home / "policy.json"
+        if path:
+            target = Path(path)
+        else:
+            # A committed project policy in the working directory takes precedence over
+            # the per-user ~/.agentguard/policy.json so a repository can carry its own rules.
+            project = project_policy_path()
+            target = project if project.exists() else resolved_home / "policy.json"
         if not target.exists():
             return cls(data=default_policy(), path=None, home=resolved_home)
         with target.open("r", encoding="utf-8") as handle:

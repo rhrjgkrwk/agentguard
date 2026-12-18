@@ -1,0 +1,106 @@
+name: 'AgentGuard diff scan'
+description: >-
+  Block secrets, PII and destructive shell/SQL that a pull request or push adds.
+  Installs the agentguard CLI from this action's own commit and runs
+  `agentguard scan-diff` on the added lines; exit code 2 fails the job.
+author: 'AgentGuard'
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  base:
+    description: >-
+      Git ref to diff against (`git diff <base>...HEAD`). Leave empty to auto-detect:
+      the PR base branch on pull_request events, the previous commit on push, or
+      the initial commit when there is no parent.
+    required: false
+    default: ''
+  python-version:
+    description: 'Python version used to install and run agentguard.'
+    required: false
+    default: '3.11'
+  strict-warn:
+    description: 'Treat warn-level findings as failures too (exit 2).'
+    required: false
+    default: 'false'
+  args:
+    description: 'Extra arguments appended to `agentguard scan-diff` (e.g. --json).'
+    required: false
+    default: ''
+
+outputs:
+  exit-code:
+    description: 'agentguard scan-diff exit code (0 allowed, 2 blocked).'
+    value: ${{ steps.scan.outputs.exit-code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install agentguard
+      shell: bash
+      run: |
+        python -m pip install --disable-pip-version-check --quiet "${{ github.action_path }}"
+        agentguard --version
+
+    - name: Resolve base ref
+      id: base
+      shell: bash
+      env:
+        INPUT_BASE: ${{ inputs.base }}
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+        BEFORE_SHA: ${{ github.event.before }}
+      run: |
+        set -euo pipefail
+        BASE="$INPUT_BASE"
+        if [ -z "$BASE" ]; then
+          if [ -n "$BASE_REF" ]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/agentguard-base"
+            BASE="refs/remotes/origin/agentguard-base"
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$BEFORE_SHA" || true
+            fi
+            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              BASE="$BEFORE_SHA"
+            fi
+          fi
+        fi
+        echo "base=${BASE}" >> "$GITHUB_OUTPUT"
+
+    - name: Scan added lines for secrets, PII and destructive SQL/shell
+      id: scan
+      shell: bash
+      env:
+        BASE: ${{ steps.base.outputs.base }}
+        STRICT_WARN: ${{ inputs.strict-warn }}
+        EXTRA_ARGS: ${{ inputs.args }}
+      run: |
+        set +e
+        ARGS=()
+        if [ -n "$BASE" ]; then
+          ARGS+=(--base "$BASE")
+        elif git rev-parse --verify -q HEAD~1 >/dev/null; then
+          ARGS+=(--base HEAD~1)
+        fi
+        if [ "$STRICT_WARN" = "true" ]; then
+          ARGS+=(--strict-warn)
+        fi
+        if [ -n "$BASE" ] || git rev-parse --verify -q HEAD~1 >/dev/null; then
+          # shellcheck disable=SC2086
+          agentguard scan-diff "${ARGS[@]}" $EXTRA_ARGS
+          code=$?
+        else
+          # Initial commit: there is no parent, so scan the commit itself as a diff.
+          # shellcheck disable=SC2086
+          git show --format= --no-color --no-ext-diff --unified=0 HEAD | agentguard scan-diff --stdin $EXTRA_ARGS
+          code=$?
+        fi
+        echo "exit-code=${code}" >> "$GITHUB_OUTPUT"
+        exit "$code"

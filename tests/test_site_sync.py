@@ -59,7 +59,12 @@ def test_page_has_the_required_product_sections():
         "interactive tester": 'id="demo"',
         "rulebook": 'id="rule-rows"',
         "install guide (github)": "git+https://github.com/rhrjgkrwk/agentguard.git",
-        "install guide (wheel)": "https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.1.0-py3-none-any.whl",
+        "install guide (wheel)": "https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl",
+        "one-command onboarding": "agentguard init --claude",
+        "diff scanner": "agentguard scan-diff",
+        "demo video": '<video controls',
+        "demo video source": "assets/demo.mp4",
+        "github action": "uses: rhrjgkrwk/agentguard@main",
         "claude code hook": "agentguard hook claude",
         "mcp proxy": "agentguard mcp",
         "pro price": "$19",
@@ -72,14 +77,35 @@ def test_page_has_the_required_product_sections():
         assert needle in html, label
 
 
+def test_demo_video_and_poster_are_published():
+    video = DOCS / "assets" / "demo.mp4"
+    poster = DOCS / "assets" / "demo-poster.jpg"
+    assert video.exists(), "demo video must be in docs/assets/demo.mp4"
+    assert poster.exists(), "demo poster must be in docs/assets/demo-poster.jpg"
+    assert 300_000 < video.stat().st_size < 6_500_000, video.stat().st_size
+    html = (DOCS / "index.html").read_text(encoding="utf-8")
+    assert 'poster="assets/demo-poster.jpg"' in html
+    assert "assets/demo.mp4" in html
+
+
+def test_readme_links_wheel_video_and_action():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "agentguard-0.2.0-py3-none-any.whl" in readme
+    assert "<video controls" in readme
+    assert "uses: rhrjgkrwk/agentguard@main" in readme
+    assert "agentguard init --claude" in readme
+    assert "agentguard scan-diff" in readme
+
+
 def test_wheel_is_published_and_linked():
-    wheel = DOCS / "downloads" / "agentguard-0.1.0-py3-none-any.whl"
+    wheel = DOCS / "downloads" / "agentguard-0.2.0-py3-none-any.whl"
     assert wheel.exists(), "build it with: python -m pip wheel . -w dist --no-deps && cp dist/*.whl docs/downloads/"
     html = (DOCS / "index.html").read_text(encoding="utf-8")
     assert wheel.name in html
     assert "pipx install" in html
     assert "https://rhrjgkrwk.github.io/agentguard/downloads/" in html
     assert "https://github.com/rhrjgkrwk/agentguard" in html
+    assert not (DOCS / "downloads" / "agentguard-0.1.0-py3-none-any.whl").exists()
 
 
 def test_waitlist_form_posts_to_every_question():

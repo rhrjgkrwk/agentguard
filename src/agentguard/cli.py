@@ -17,11 +17,19 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import __version__
 from .cost import Pricing, SpendGuard
+from .diffscan import DiffScanResult, git_diff_text, scan_diff_text
 from .engine import GuardEngine, ScanResult
 from .hook import evaluate_hook
 from .ledger import AuditLedger
+from .onboarding import (
+    PROJECT_POLICY_NAME,
+    claude_hook_entry,
+    claude_hook_snippet,
+    default_claude_settings_path,
+    merge_claude_hook,
+)
 from .policy import Policy, template_policy
-from .rules import RuleSet, load_rules_data
+from .rules import SEVERITY_ORDER, RuleSet, load_rules_data
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -297,75 +305,150 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    policy = build_policy(args.policy)
-    target = Path(args.policy) if args.policy else policy.policy_path()
-    created = False
-    if target.exists() and not args.force:
-        _emit(f"policy already exists: {target} (use --force to overwrite)")
+    """One-command onboarding: starter policy, optional project policy, Claude Code hook."""
+    dry_run = bool(getattr(args, "dry_run", False))
+    explicit_settings = getattr(args, "settings_path", None) or getattr(args, "claude_settings", None)
+    claude_requested = bool(getattr(args, "claude", False) or explicit_settings)
+    settings_path: Optional[Path] = None
+    if claude_requested:
+        settings_path = Path(explicit_settings).expanduser() if explicit_settings else default_claude_settings_path()
+
+    explicit_policy_path = Path(args.policy) if args.policy else None
+    policy = Policy.load(explicit_policy_path)
+    home_target = explicit_policy_path or policy.policy_path()
+
+    lines: List[str] = ["agentguard init" + (" · dry run (no files will be written)" if dry_run else "")]
+    tag = "plan" if dry_run else "ok"
+
+    # 1) per-user policy -------------------------------------------------
+    if home_target.exists() and not args.force:
+        lines.append(f"  [keep]  policy already exists: {home_target} (use --force to overwrite)")
+    elif dry_run:
+        verb = "overwrite" if home_target.exists() else "create"
+        lines.append(f"  [{tag}]    policy: would {verb} {home_target} (starter: budgets, overrides, allowlist)")
     else:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(template_policy(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        home_target.parent.mkdir(parents=True, exist_ok=True)
+        home_target.write_text(json.dumps(template_policy(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         try:
-            target.chmod(0o600)
+            home_target.chmod(0o600)
         except OSError:  # pragma: no cover
             pass
-        created = True
-        _emit(f"policy written: {target}")
-    if args.claude_settings:
-        path = Path(args.claude_settings).expanduser()
-        merged = merge_claude_settings(path)
-        _emit(f"Claude Code hook merged into {path}" if merged else f"Claude Code hook already present in {path}")
-    _emit(
+        lines.append(f"  [{tag}]    policy written: {home_target}")
+
+    # 2) project policy (./.agentguard.json) -----------------------------
+    if getattr(args, "init_policy", False):
+        project_target = Path.cwd() / PROJECT_POLICY_NAME
+        if project_target.exists() and not args.force:
+            lines.append(f"  [keep]  project policy already exists: {project_target} (use --force to overwrite)")
+        elif dry_run:
+            lines.append(f"  [{tag}]    project policy: would write {project_target}")
+        else:
+            project_target.write_text(
+                json.dumps(template_policy(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            try:
+                project_target.chmod(0o600)
+            except OSError:  # pragma: no cover
+                pass
+            lines.append(f"  [{tag}]    project policy written: {project_target}")
+
+    # 3) Claude Code PreToolUse hook -------------------------------------
+    if settings_path is not None:
+        report = merge_claude_hook(settings_path, dry_run=dry_run)
+        for note in report.notes:
+            lines.append(f"  [note]  {note}")
+        if report.action == "unchanged":
+            lines.append(
+                f"  [keep]  Claude Code hook already present in {report.path} "
+                f"({report.kept_entries} existing PreToolUse entries kept)"
+            )
+        elif report.action in ("created", "updated"):
+            backup_note = f" · backup: {report.backup}" if report.backup else ""
+            lines.append(
+                f"  [ok]    Claude Code hook merged into {report.path} "
+                f"(1 added · {report.kept_entries} existing entries kept{backup_note})"
+            )
+        else:
+            verb = "create" if report.action == "would-create" else "update"
+            backup_note = f" · backup → {report.backup}" if report.backup else ""
+            lines.append(
+                f"  [plan]    would {verb} {report.path}: +1 PreToolUse hook "
+                f"({report.kept_entries} existing entries kept{backup_note})"
+            )
+            lines.append("\n  hook that would be added:")
+            for snippet_line in json.dumps(claude_hook_entry(), indent=2).splitlines():
+                lines.append("    " + snippet_line)
+
+    if dry_run:
+        lines.append("\nNothing was written. Re-run without --dry-run to apply.")
+    lines.append(
         "\nNext steps:\n"
-        "  1. agentguard scan README.md            # try the secret scanner\n"
-        "  2. agentguard hook claude < pre.json    # test the Claude Code hook\n"
-        "  3. add to Claude Code settings.json:\n"
-        + json.dumps(claude_hook_snippet(), indent=2)
-        + "\n  4. wrap an MCP server:\n"
-        + "     agentguard mcp --model claude-sonnet-4-5 -- npx -y <server-package>\n"
+        "  1. agentguard scan-diff --base main         # gate uncommitted/PR diffs\n"
+        "  2. agentguard demo                          # 8 sample payloads\n"
+        "  3. agentguard hook claude < examples/pre-tool-use-block.json   # exit 2\n"
+        "  4. agentguard mcp --model claude-sonnet-4-5 -- npx -y <server-package>\n"
     )
-    return EXIT_OK if created or target.exists() else EXIT_ERROR
-
-
-def claude_hook_snippet() -> Dict[str, Any]:
-    return {
-        "hooks": {
-            "PreToolUse": [
-                {
-                    "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*",
-                    "hooks": [{"type": "command", "command": "agentguard hook claude"}],
-                }
-            ]
-        }
-    }
+    _emit("\n".join(lines))
+    return EXIT_OK
 
 
 def merge_claude_settings(path: Path) -> bool:
-    """Add the AgentGuard PreToolUse hook to an existing Claude Code settings file."""
-    data: Dict[str, Any] = {}
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8") or "{}")
-        except json.JSONDecodeError:
-            backup = path.with_suffix(path.suffix + ".bak")
-            backup.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-            data = {}
-            _emit(f"unreadable settings backed up to {backup}")
-    hooks = data.setdefault("hooks", {})
-    pre = hooks.setdefault("PreToolUse", [])
-    for entry in pre:
-        for hook in entry.get("hooks", []) if isinstance(entry, dict) else []:
-            if "agentguard hook claude" in str(hook.get("command", "")):
-                return False
-    pre.append(claude_hook_snippet()["hooks"]["PreToolUse"][0])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        path.with_suffix(path.suffix + ".bak").write_text(
-            json.dumps(json.loads(path.read_text(encoding="utf-8") or "{}"), indent=2, ensure_ascii=False),
-            encoding="utf-8",
+    """Backward-compatible wrapper around :func:`agentguard.onboarding.merge_claude_hook`."""
+    return merge_claude_hook(Path(path)).changed
+
+
+def cmd_scan_diff(args: argparse.Namespace) -> int:
+    policy = build_policy(args.policy)
+    _, engine = build_engine(policy)
+    try:
+        if args.stdin:
+            diff_text = sys.stdin.read()
+        else:
+            diff_text = git_diff_text(base=args.base, staged=args.staged)
+    except ValueError as exc:
+        sys.stderr.write(f"agentguard scan-diff: {exc}\n")
+        return EXIT_ERROR
+
+    result = scan_diff_text(engine, diff_text)
+    severity = max((f.severity for f in result.findings), key=lambda s: SEVERITY_ORDER.get(s, 0), default="none")
+    build_ledger(policy).append(
+        "scan",
+        source="scan-diff",
+        context="diff",
+        decision=result.decision,
+        severity=severity,
+        rules=list(dict.fromkeys(f.rule_id for f in result.findings)),
+        findings=len(result.findings),
+        files=len(result.files),
+        added_lines=result.added_lines,
+    )
+    _emit(render_diff_result(result, as_json=args.json))
+    exit_code = result.exit_code
+    if result.decision == "warn" and (args.strict_warn or policy.strict_warn()):
+        exit_code = EXIT_BLOCK
+    return exit_code
+
+
+def render_diff_result(result: DiffScanResult, as_json: bool = False) -> str:
+    if as_json:
+        return json.dumps(result.to_dict(), ensure_ascii=False, indent=2)
+    lines: List[str] = []
+    verdict = color(result.decision.upper(), result.decision)
+    lines.append(
+        f"{verdict}  exit={result.exit_code}  added={result.added_lines}  files={len(result.files)}"
+    )
+    if not result.findings:
+        lines.append(color("  no added line matched a rule", "dim"))
+    for finding in result.findings:
+        kind = finding.action if finding.action in ("block", "warn", "allow") else "allow"
+        head = color(f"  {finding.action.upper():<5} {finding.file}:{finding.line}", kind)
+        lines.append(f"{head}  [{finding.rule_id}] {finding.severity}/{finding.action}  {finding.excerpt}  {finding.message}")
+    if result.findings:
+        warn = len(result.findings) - result.blocked
+        lines.append(
+            f"\n{len(result.findings)} finding(s) · {result.blocked} block · {warn} warn · exit {result.exit_code}"
         )
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return True
+    return "\n".join(lines)
 
 
 def cmd_rules(args: argparse.Namespace) -> int:
@@ -497,7 +580,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Runtime guardrails for AI coding agents: secrets, destructive commands, and spend.",
     )
     parser.add_argument("--version", action="version", version=f"agentguard {__version__}")
-    parser.add_argument("--policy", help="path to policy.json (default: ~/.agentguard/policy.json)")
+    parser.add_argument("--policy", help="path to policy.json (default: ./.agentguard.json, else ~/.agentguard/policy.json)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     scan = sub.add_parser("scan", help="scan a file or stdin for secrets and PII")
@@ -558,10 +641,30 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.add_argument("server_argv", nargs=argparse.REMAINDER)
     mcp.set_defaults(func=cmd_mcp)
 
-    init = sub.add_parser("init", help="write a starter policy and wiring snippets")
-    init.add_argument("--force", action="store_true")
-    init.add_argument("--claude-settings", help="merge the hook into this Claude Code settings.json")
+    init = sub.add_parser("init", help="one-command onboarding: starter policy, project policy, Claude Code hook")
+    init.add_argument("--claude", action="store_true", help="register the PreToolUse hook in Claude Code settings")
+    init.add_argument("--settings-path", help="Claude Code settings.json to merge into (implies --claude)")
+    init.add_argument("--claude-settings", help="alias of --settings-path (0.1.x scripts)")
+    init.add_argument(
+        "--policy",
+        dest="init_policy",
+        action="store_true",
+        help="also write a starter .agentguard.json project policy in the current directory",
+    )
+    init.add_argument("--dry-run", action="store_true", help="print what would change without writing anything")
+    init.add_argument("--force", action="store_true", help="overwrite an existing policy file")
     init.set_defaults(func=cmd_init)
+
+    scan_diff = sub.add_parser(
+        "scan-diff", help="scan only the lines a diff adds for secrets, PII and destructive shell/SQL"
+    )
+    diff_source = scan_diff.add_mutually_exclusive_group()
+    diff_source.add_argument("--base", metavar="REF", help="scan <REF>...HEAD (commits on this branch since REF)")
+    diff_source.add_argument("--staged", action="store_true", help="scan staged changes (git diff --cached)")
+    diff_source.add_argument("--stdin", action="store_true", help="read a unified diff from stdin")
+    scan_diff.add_argument("--json", action="store_true")
+    scan_diff.add_argument("--strict-warn", action="store_true", help="exit 2 on warn as well")
+    scan_diff.set_defaults(func=cmd_scan_diff)
 
     rules = sub.add_parser("rules", help="inspect rules")
     rules_sub = rules.add_subparsers(dest="rules_command", required=True)

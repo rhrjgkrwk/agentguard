@@ -1,0 +1,27 @@
+# Drop this into .github/workflows/agentguard.yml in any repository.
+# Every pull request and push is checked with `agentguard scan-diff`; a secret, PII or
+# destructive SQL/shell line added by the diff fails the job with exit code 2.
+name: agentguard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history so the PR diff is computed against the merge-base
+
+      - name: AgentGuard diff scan
+        uses: rhrjgkrwk/agentguard@main
+        # with:
+        #   base: ${{ github.event.pull_request.base.sha }}
+        #   strict-warn: 'true'
+        #   args: '--json'
