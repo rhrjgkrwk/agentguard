@@ -1,8 +1,12 @@
 # AgentGuard
 
+<!-- mcp-name: io.github.rhrjgkrwk/agentguard -->
+
 **Runtime guardrails for AI coding agents.** One zero-dependency Python CLI that stops the
 three ways an autonomous agent hurts a team: it leaks a secret, it runs a destructive
-command, or it burns a month of budget in one retry loop.
+command, or it burns a month of budget in one retry loop. v0.3.0 adds a whole-repository
+audit (`agentguard scan [PATH]`) with an A–F grade, SARIF 2.1.0 for GitHub Code Scanning,
+a markdown report, a fingerprint baseline, and one-command Cursor MCP wrapping.
 
 [Source on GitHub](https://github.com/rhrjgkrwk/agentguard) ·
 [Landing page](https://rhrjgkrwk.github.io/agentguard/) ·
@@ -10,15 +14,19 @@ command, or it burns a month of budget in one retry loop.
 
 ```bash
 # wheel hosted on the project page (no account, no PyPI wait)
-pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl
 
+agentguard scan . --format md    # full repository audit: grade A-F + findings, paste into a PR/issue
+agentguard scan . --format sarif > agentguard.sarif   # GitHub Code Scanning (Security tab)
 agentguard init --claude         # writes ~/.agentguard/policy.json + merges the Claude Code hook
+agentguard init --cursor         # wraps every stdio server in .cursor/mcp.json with `agentguard mcp`
 agentguard demo                  # 8 sample payloads, verdicts in your terminal
 agentguard scan-diff --base main # gate only the lines a pull request adds
 ```
 
-Works with Claude Code (PreToolUse hook), any MCP client (stdio proxy), GitHub Actions
-(`uses: rhrjgkrwk/agentguard@main`), and plain shell scripts or CI (exit code 2 on a block).
+Works with Claude Code (PreToolUse hook), Cursor (`.cursor/mcp.json`), any MCP client (stdio
+proxy), GitHub Actions (`uses: rhrjgkrwk/agentguard@main`), and plain shell scripts or CI
+(exit code 2 on a block).
 
 ---
 
@@ -35,14 +43,20 @@ written to `~/.agentguard/audit.jsonl`, the GitHub Action failing a pull request
 `scan-diff`, and the live URL. Also at
 [`docs/assets/demo.mp4`](docs/assets/demo.mp4) (1280×720, 30 fps, 47.5 s, 0.7 MB).
 
-## What's new in 0.2.0
+## What's new in 0.3.0
 
 | Feature | What it does |
 | --- | --- |
-| `agentguard init --claude` | One command: writes the starter policy, then merges the `PreToolUse` hook into `~/.claude/settings.json` without touching your other hooks. Backs the file up to `settings.json.bak`, never registers twice, supports `--dry-run`, `--settings-path`, and `--policy` for a committable `./.agentguard.json` |
-| `agentguard scan-diff` | Parses a unified diff (`--base REF`, `--staged`, or `--stdin`), keeps only added lines, runs the same 57 rules, and reports `file:line · rule id · masked match`. Exit 2 on a block, 0 when clean |
-| GitHub Action `action.yml` | Composite action: `uses: rhrjgkrwk/agentguard@main` installs the CLI from the pinned commit and runs `scan-diff` on pull requests and pushes, failing the job on exit 2 |
-| Demo video | 47.5 s walkthrough embedded on the landing page and above |
+| `agentguard scan [PATH]` | Full repository audit: walks `.` (or any path), honours `.gitignore`, skips `.git`, `node_modules`, `dist`, `build`, `__pycache__`, `.venv`, binary and >1 MB files, and scans every line with the same 57 rules. Prints an A–F grade (100-point score), severity distribution and masked findings |
+| `--format text\|json\|sarif\|md` | `sarif`: standard SARIF 2.1.0 for GitHub Code Scanning (rule metadata, `error`/`warning` levels, masked snippet, `physicalLocation` URI + `startLine`, `partialFingerprints`). `md`: paste-ready markdown audit report with grade, severity table, findings table and Pro/Team link. `json`: machine-readable summary |
+| Baseline | `--write-baseline PATH` snapshots finding fingerprints (file + rule + line-content hash); `--baseline PATH` ignores that legacy debt so only new leaks fail the run. Moving a line keeps the fingerprint; editing the line or rotating the key does not |
+| `--fail-on block\|warn\|none` | Default `block` (exit 2 on a block finding); `warn` also fails on warn; `none` reports only |
+| `agentguard init --cursor` / `--target all` | Wraps every stdio MCP server in `.cursor/mcp.json` as `agentguard mcp -- <original command> <args...>`, preserves `env` and other keys, backs the file up to `mcp.json.bak`, never wraps twice, leaves remote (url-only) servers alone, supports `--dry-run` and `--cursor-path` |
+| `scan-diff --format sarif\|md` | The PR diff scanner now emits the same SARIF/markdown reports for added lines |
+| Metadata | `server.json` (MCP Registry standard metadata draft, `io.github.rhrjgkrwk/agentguard`), richer `pyproject.toml` keywords/classifiers |
+
+0.2.0 shipped `agentguard init --claude`, `agentguard scan-diff`, the composite GitHub
+Action and the 47.5 s demo video — all still here and unchanged.
 
 ## Why
 
@@ -64,19 +78,21 @@ Every decision lands in `~/.agentguard/audit.jsonl`. No account, no network call
 pip install git+https://github.com/rhrjgkrwk/agentguard.git
 
 # from the hosted wheel (works today)
-pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl
 
 # inside a virtualenv
-pip install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl
+pip install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl
 ```
 
 Repository: [github.com/rhrjgkrwk/agentguard](https://github.com/rhrjgkrwk/agentguard) ·
 Landing page: [rhrjgkrwk.github.io/agentguard](https://rhrjgkrwk.github.io/agentguard/)
 
-Python 3.9+. No runtime dependencies (51 KB wheel). From a checkout: `pip install -e .`
+Python 3.9+. No runtime dependencies (66 KB wheel). From a checkout: `pip install -e .`
 
 `pipx install agentguard` / `pip install agentguard` from PyPI lands with the next release;
-until then use the wheel URL above so the command you copy actually exists.
+until then use the wheel URL above so the command you copy actually exists. `server.json`
+carries draft metadata for the MCP Registry (`io.github.rhrjgkrwk/agentguard`); publishing it
+needs the PyPI release first.
 
 ## One-command onboarding: `agentguard init`
 
@@ -106,6 +122,79 @@ agentguard init
 * Plain `agentguard init` without `--claude` still writes the starter policy and prints the
   wiring snippets.
 
+### Cursor (`.cursor/mcp.json`)
+
+```bash
+agentguard init --cursor                 # wrap every stdio MCP server in ./.cursor/mcp.json
+agentguard init --cursor --dry-run       # show the resulting JSON, write nothing
+agentguard init --cursor --cursor-path ~/work/app/.cursor/mcp.json
+agentguard init --target all             # Claude Code hook + Cursor MCP config in one go
+```
+
+Cursor's `mcpServers` entries are rewritten to run behind the guard proxy, keeping `env`,
+`cwd` and any other keys:
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "agentguard",
+      "args": ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_TOKEN": "${env:GITHUB_TOKEN}" }
+    }
+  }
+}
+```
+
+* Existing servers and top-level keys are preserved; the file is backed up to `mcp.json.bak`
+  before it changes; unreadable JSON is backed up and replaced.
+* Idempotent: entries that already start with `agentguard mcp` are left alone.
+* Remote (`url`-only) servers and entries without a `command` cannot go through a stdio proxy
+  and are left untouched with a note.
+* A missing file is created with an empty `mcpServers` object plus the wrapping hint; see
+  [`examples/cursor-mcp.json`](examples/cursor-mcp.json).
+
+## Whole-repository audit: `agentguard scan [PATH]`
+
+```bash
+agentguard scan .                          # terminal summary, grade A-F, exit 2 on a block
+agentguard scan src/ --format json         # machine-readable report
+agentguard scan . --format sarif > agentguard.sarif   # GitHub Code Scanning (SARIF 2.1.0)
+agentguard scan . --format md > AGENTGUARD_AUDIT.md   # markdown report for a PR / issue / Slack
+agentguard scan . --fail-on warn           # block OR warn fails the run
+agentguard scan . --write-baseline .agentguard-baseline.json   # accept legacy debt once (exit 0)
+agentguard scan . --baseline .agentguard-baseline.json         # then fail only on new leaks
+```
+
+```
+AgentGuard 0.3.0 · repository scan
+root: . · 4 files scanned · 3 skipped (excluded-dir 2, gitignore 1) · 6 lines · 2 ms
+GRADE C (60/100) · BLOCK · 2 finding(s) (2 block, 0 warn) · exit 2
+  BLOCK src/config.py:1  [secret.aws_access_key_id] critical/block  AKIA…MPLE  AWS access key ID
+  BLOCK src/mig.sql:1  [sql.delete_no_where] high/block  DELETE FROM  Deletes every row in the table
+```
+
+* **What is skipped:** `.git`, `node_modules`, `dist`, `build`, `__pycache__`, `.venv`, `venv`,
+  `target`, caches and IDE folders; every path matched by any `.gitignore` in the tree
+  (last matching rule wins, `!negation` supported); binary files (extension list + NUL
+  probe); files larger than 1 MB. Skipped counts are printed per reason.
+* **Formats:** `--format text` (default), `json`, `sarif` (SARIF 2.1.0: rule metadata,
+  `error` for block / `warning` for warn, masked snippet, `physicalLocation` URI + `startLine`,
+  `partialFingerprints.agentguard/v1` for dedupe in GitHub Code Scanning), `md` (grade,
+  severity distribution, findings table, next steps and a Pro/Team early-access link).
+  `--json` is kept as an alias of `--format json` for directory scans.
+* **Grade:** starts at 100; block penalties are critical 25 / high 15 / medium 8 / low 4,
+  warn penalties 8 / 5 / 3 / 1; A ≥ 90, B ≥ 75, C ≥ 60, D ≥ 40, F below that.
+* **Baseline:** fingerprints are `sha256(file | rule id | normalized line)[:16]`. Moving a
+  flagged line keeps the fingerprint; editing the line or rotating the secret produces a new
+  one, so legacy debt stays quiet while new leaks still fail with exit 2. `--write-baseline`
+  merges with an existing baseline and exits 0.
+* **Exit codes:** `--fail-on block` (default) exits 2 on a block; `--fail-on warn` also on
+  warn; `--fail-on none` never fails. A missing path or baseline exits 1.
+* **Backward compatible:** a single file path without the new flags, or piped stdin, still
+  runs the single-input scan with `--context`, `--redact`, `--json` and `--strict-warn`
+  exactly as in 0.1/0.2. In a terminal, bare `agentguard scan` audits `.`.
+
 ## PR diff scanner: `agentguard scan-diff`
 
 ```bash
@@ -131,7 +220,10 @@ BLOCK  exit=2  added=2  files=2
   or an `rm -rf /` is caught wherever it lands.
 * Secrets and PII are printed masked (`AKIA…MPLE`, `sk_liv…nJ9k`); the raw value never
   reaches stdout or the audit log (which stores a SHA-256 payload hash).
-* `--json` returns `{decision, exit_code, added_lines, files, findings[]}`.
+* `--json` returns `{decision, exit_code, added_lines, files, findings[]}` (each finding also
+  carries a `fingerprint`).
+* `--format sarif` emits SARIF 2.1.0 for GitHub Code Scanning; `--format md` emits the same
+  markdown audit report for the added lines (`--json` = `--format json`).
 * Warn-level findings exit 0 unless `--strict-warn` (or `strict_warn` in policy) is set.
 * `--base REF` uses `git diff REF...HEAD` (merge-base aware) and falls back to `REF..HEAD`
   on shallow checkouts where a merge-base cannot be computed.
@@ -256,7 +348,8 @@ to the audit log, and answers in Claude Code's language:
 agentguard mcp --model claude-sonnet-4-5 -- npx -y @modelcontextprotocol/server-github
 ```
 
-or in an MCP client config:
+In Cursor, let `agentguard init --cursor` wrap your existing `.cursor/mcp.json` servers. In
+any other MCP client config:
 
 ```json
 {
@@ -337,24 +430,27 @@ src/agentguard/
   cost.py          pricing table + SpendGuard circuit breaker
   ledger.py        append-only audit.jsonl (0600, 8MB rotation)
   hook.py          Claude Code PreToolUse adapter
-  onboarding.py    init: merge the hook into settings.json (backup, idempotent, dry-run)
+  onboarding.py    init: Claude settings.json hook merge + Cursor mcp.json wrapping
   diffscan.py      scan-diff: unified diff parser + added-line scanner + git driver
+  reposcan.py      scan: repo walker (.gitignore), grading, SARIF 2.1.0, markdown, baseline
   mcp_proxy.py     JSON-RPC stdio proxy with redaction and budget
   cli.py           command line surface
   data/rules.json  the rules (single source of truth)
 action.yml         composite GitHub Action (uses: rhrjgkrwk/agentguard@main)
+server.json        MCP Registry metadata draft (io.github.rhrjgkrwk/agentguard)
 docs/              GitHub Pages landing page + demo video + interactive rule tester
-examples/          ready-to-paste configs (incl. examples/agentguard-action.yml)
+examples/          ready-to-paste configs (action, Cursor mcp.json, policies, hook payload)
 scripts/           build_site.py, verify_site_engine.py, make_demo_video.py
-tests/             412 tests (pytest)
+tests/             442 tests (pytest)
 ```
 
 ## Limitations (honest list)
 
 * Rules are regex + checksum heuristics, not an AST or a taint analysis. Obfuscated secrets
   (`base64`, string concatenation) can pass; treat it as a safety net, not a proof.
-* `scan-diff` is line-oriented: a secret split across several added lines (other than a PEM
-  header) or a multi-line `DELETE … FROM` is not always caught as one statement.
+* `scan` and `scan-diff` are line-oriented: a secret split across several added lines (other
+  than a PEM header) or a multi-line `DELETE … FROM` is not always caught as one statement.
+  `scan` reads every text file up to 1 MB — binaries and huge generated files are skipped.
 * Local only. There is no team dashboard, central policy push, or SSO yet — that is the paid
   layer being built.
 * Token counts come from provider `usage` fields where present; the MCP proxy estimates

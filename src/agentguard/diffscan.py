@@ -12,6 +12,7 @@ with ``+++`` inside an added hunk is still treated as content, not as a new file
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -21,6 +22,18 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .engine import GuardEngine, detect_context
 
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def finding_fingerprint(file: str, rule_id: str, line_text: str) -> str:
+    """Stable id for a finding: file + rule + normalized line content.
+
+    Moving a flagged line to another line number keeps the same fingerprint (so a
+    baseline still matches), while editing the line or rotating the secret produces a
+    new fingerprint that is reported again.
+    """
+    normalized = " ".join((line_text or "").split())
+    digest = hashlib.sha256(f"{file}|{rule_id}|{normalized}".encode("utf-8", "replace")).hexdigest()
+    return digest[:16]
 
 SHELL_SUFFIXES = {".sh", ".bash", ".zsh", ".ksh", ".fish", ".command", ".ps1", ".bat", ".cmd"}
 SQL_SUFFIXES = {".sql", ".ddl", ".dml"}
@@ -50,6 +63,7 @@ class DiffFinding:
     action: str
     excerpt: str
     message: str
+    fingerprint: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -62,6 +76,7 @@ class DiffFinding:
             "action": self.action,
             "excerpt": self.excerpt,
             "message": self.message,
+            "fingerprint": self.fingerprint,
         }
 
 
@@ -266,6 +281,7 @@ def scan_added_lines(engine: GuardEngine, added: Sequence[AddedLine]) -> DiffSca
                         action=finding.action,
                         excerpt=finding.excerpt,
                         message=finding.message,
+                        fingerprint=finding_fingerprint(item.file, finding.rule_id, item.text),
                     )
                 )
 

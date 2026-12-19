@@ -1,0 +1,48 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.rhrjgkrwk/agentguard",
+  "title": "AgentGuard",
+  "description": "Runtime guardrails for AI coding agents: a stdio MCP proxy that redacts secrets/PII in tool results, refuses tool calls with leaked keys or destructive shell/SQL, and caps token spend, plus a repository scanner that grades a codebase and exports SARIF 2.1.0.",
+  "version": "0.3.0",
+  "repository": {
+    "url": "https://github.com/rhrjgkrwk/agentguard",
+    "source": "github"
+  },
+  "websiteUrl": "https://rhrjgkrwk.github.io/agentguard/",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "agentguard",
+      "version": "0.3.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "description": "run the guarded stdio MCP proxy"
+        },
+        {
+          "type": "positional",
+          "value": "--",
+          "description": "separator before the wrapped MCP server command"
+        },
+        {
+          "type": "positional",
+          "value": "<server-command>",
+          "isRequired": true,
+          "description": "command of the MCP server to wrap (e.g. npx)"
+        },
+        {
+          "type": "positional",
+          "value": "<server-args...>",
+          "isRequired": false,
+          "description": "arguments for the wrapped MCP server (e.g. -y @modelcontextprotocol/server-github)"
+        }
+      ]
+    }
+  ]
+}

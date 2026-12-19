@@ -26,9 +26,22 @@ from .onboarding import (
     claude_hook_entry,
     claude_hook_snippet,
     default_claude_settings_path,
+    default_cursor_mcp_path,
     merge_claude_hook,
+    merge_cursor_mcp,
 )
 from .policy import Policy, template_policy
+from .reposcan import (
+    RepoScanResult,
+    load_baseline,
+    render_diff_markdown,
+    render_repo_markdown,
+    render_repo_text,
+    render_sarif,
+    scan_path,
+    scan_text_input,
+    write_baseline,
+)
 from .rules import SEVERITY_ORDER, RuleSet, load_rules_data
 
 EXIT_OK = 0
@@ -138,18 +151,135 @@ def _emit(text: str) -> None:
 # ---------------------------------------------------------------------------
 # commands
 # ---------------------------------------------------------------------------
+def _legacy_scan_exit(result: ScanResult, args: argparse.Namespace, policy: Policy) -> int:
+    if result.decision == "block":
+        return EXIT_BLOCK
+    if result.decision == "warn" and (getattr(args, "strict_warn", False) or policy.strict_warn()):
+        return EXIT_BLOCK
+    return EXIT_OK
+
+
+def _emit_repo_report(result: RepoScanResult, fmt: str) -> None:
+    if fmt == "json":
+        _emit(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+    elif fmt == "sarif":
+        _emit(
+            render_sarif(
+                result.findings,
+                root_label=result.root,
+                extra_properties={
+                    "grade": result.grade,
+                    "score": result.score,
+                    "filesScanned": result.files_scanned,
+                    "baselineSuppressed": result.suppressed,
+                },
+            )
+        )
+    elif fmt == "md":
+        _emit(render_repo_markdown(result))
+    else:
+        _emit(render_repo_text(result))
+
+
 def cmd_scan(args: argparse.Namespace) -> int:
     policy = build_policy(args.policy)
     _, engine = build_engine(policy)
-    text = _read_input(args.path)
-    result = engine.scan(text, args.context)
-    log_scan(build_ledger(policy), result, source="cli")
-    _emit(render_result(result, redact=args.redact, as_json=args.json))
-    if result.decision == "block":
-        return EXIT_BLOCK
-    if result.decision == "warn" and (args.strict_warn or policy.strict_warn()):
-        return EXIT_BLOCK
-    return EXIT_OK
+
+    raw_path = getattr(args, "path", None)
+    fmt = getattr(args, "format", None)
+    legacy_json = bool(getattr(args, "json", False))
+    fail_on = getattr(args, "fail_on", None) or "block"
+    baseline_arg = getattr(args, "baseline", None)
+    write_baseline_arg = getattr(args, "write_baseline", None)
+
+    if raw_path is None:
+        # `agentguard scan` in a terminal audits the current directory; piped input
+        # keeps the 0.1/0.2 behaviour of scanning stdin.
+        target = "." if sys.stdin.isatty() else "-"
+    else:
+        target = raw_path
+
+    wants_report = (
+        bool(fmt)
+        or bool(baseline_arg)
+        or bool(write_baseline_arg)
+        or fail_on != "block"
+    )
+
+    # Legacy single-input path: a file or stdin with text/json output.
+    if target == "-" and not wants_report:
+        text = sys.stdin.read()
+        result = engine.scan(text, args.context)
+        log_scan(build_ledger(policy), result, source="cli")
+        _emit(render_result(result, redact=args.redact, as_json=legacy_json))
+        return _legacy_scan_exit(result, args, policy)
+
+    if target != "-" and not wants_report:
+        path = Path(target).expanduser()
+        if not path.exists():
+            raise FileNotFoundError(f"no such file or directory: {target}")
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace")
+            result = engine.scan(text, args.context)
+            log_scan(build_ledger(policy), result, source="cli")
+            _emit(render_result(result, redact=args.redact, as_json=legacy_json))
+            return _legacy_scan_exit(result, args, policy)
+
+    # Report mode: whole repository, single file, or piped text with an explicit --format.
+    report_format = fmt or ("json" if legacy_json else "text")
+    baseline_set = load_baseline(Path(baseline_arg)) if baseline_arg else None
+    baseline_label = str(baseline_arg) if baseline_arg else None
+
+    if target == "-":
+        report = scan_text_input(
+            engine,
+            sys.stdin.read(),
+            baseline=baseline_set,
+            baseline_path=baseline_label,
+            fail_on=fail_on,
+        )
+    else:
+        path = Path(target).expanduser()
+        if not path.exists():
+            raise FileNotFoundError(f"no such file or directory: {target}")
+        report = scan_path(
+            engine,
+            path,
+            baseline=baseline_set,
+            baseline_path=baseline_label,
+            fail_on=fail_on,
+        )
+
+    build_ledger(policy).append(
+        "scan",
+        source="scan",
+        context="repo",
+        decision=report.decision,
+        severity=max(
+            (finding.severity for finding in report.findings),
+            key=lambda level: SEVERITY_ORDER.get(level, 0),
+            default="none",
+        ),
+        rules=list(dict.fromkeys(finding.rule_id for finding in report.findings)),
+        findings=len(report.findings),
+        files=report.files_scanned,
+        grade=report.grade,
+        suppressed=report.suppressed,
+    )
+
+    baseline_written = None
+    if write_baseline_arg:
+        baseline_written = write_baseline(Path(write_baseline_arg), report.findings)
+
+    _emit_repo_report(report, report_format)
+
+    if baseline_written is not None:
+        sys.stderr.write(
+            f"agentguard scan: baseline written to {write_baseline_arg} "
+            f"({baseline_written['count']} fingerprint(s)) — exit 0\n"
+        )
+        return EXIT_OK
+    return report.exit_code
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -305,13 +435,28 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    """One-command onboarding: starter policy, optional project policy, Claude Code hook."""
+    """One-command onboarding: starter policy, optional project policy, Claude Code hook, Cursor MCP config."""
     dry_run = bool(getattr(args, "dry_run", False))
     explicit_settings = getattr(args, "settings_path", None) or getattr(args, "claude_settings", None)
-    claude_requested = bool(getattr(args, "claude", False) or explicit_settings)
+    explicit_cursor = getattr(args, "cursor_path", None)
+
+    targets = set()
+    target_arg = getattr(args, "target", None)
+    if target_arg:
+        targets.update(("claude", "cursor") if target_arg == "all" else (target_arg,))
+    if getattr(args, "claude", False) or explicit_settings:
+        targets.add("claude")
+    if getattr(args, "cursor", False) or explicit_cursor:
+        targets.add("cursor")
+
+    claude_requested = "claude" in targets
+    cursor_requested = "cursor" in targets
     settings_path: Optional[Path] = None
     if claude_requested:
         settings_path = Path(explicit_settings).expanduser() if explicit_settings else default_claude_settings_path()
+    cursor_path: Optional[Path] = None
+    if cursor_requested:
+        cursor_path = Path(explicit_cursor).expanduser() if explicit_cursor else default_cursor_mcp_path()
 
     explicit_policy_path = Path(args.policy) if args.policy else None
     policy = Policy.load(explicit_policy_path)
@@ -379,14 +524,52 @@ def cmd_init(args: argparse.Namespace) -> int:
             for snippet_line in json.dumps(claude_hook_entry(), indent=2).splitlines():
                 lines.append("    " + snippet_line)
 
+    # 4) Cursor MCP config (.cursor/mcp.json) ---------------------------
+    if cursor_path is not None:
+        c_report = merge_cursor_mcp(cursor_path, dry_run=dry_run)
+        for note in c_report.notes:
+            lines.append(f"  [note]  {note}")
+        wrapped_names = ", ".join(c_report.wrapped) if c_report.wrapped else "none"
+        if c_report.action == "unchanged":
+            lines.append(
+                f"  [keep]  Cursor MCP config already guarded: {c_report.path} "
+                f"({len(c_report.already_wrapped)} wrapped server(s) · {c_report.kept_entries} server(s) kept)"
+            )
+        elif c_report.action in ("created", "updated"):
+            backup_note = f" · backup: {c_report.backup}" if c_report.backup else ""
+            lines.append(
+                f"  [ok]    Cursor MCP config {c_report.action}: {c_report.path} "
+                f"({len(c_report.wrapped)} wrapped, {len(c_report.already_wrapped)} already · "
+                f"{c_report.kept_entries} server(s) kept{backup_note})"
+            )
+            if c_report.wrapped:
+                lines.append(f"          wrapped: {wrapped_names}")
+        else:
+            verb = "create" if c_report.action == "would-create" else "update"
+            backup_note = f" · backup → {c_report.backup}" if c_report.backup else ""
+            lines.append(
+                f"  [plan]    would {verb} {c_report.path}: wrap {len(c_report.wrapped)} server(s) "
+                f"({len(c_report.already_wrapped)} already wrapped · {c_report.kept_entries} kept{backup_note})"
+            )
+        if c_report.action in ("created", "would-create"):
+            lines.append("\n  .cursor/mcp.json:")
+            for snippet_line in json.dumps(c_report.data, indent=2).splitlines():
+                lines.append("    " + snippet_line)
+        if c_report.action != "unchanged":
+            lines.append(
+                "  [note]  every stdio server runs through the guard proxy: "
+                "agentguard mcp -- <command> <args...> (env and other keys kept)"
+            )
+
     if dry_run:
         lines.append("\nNothing was written. Re-run without --dry-run to apply.")
     lines.append(
         "\nNext steps:\n"
-        "  1. agentguard scan-diff --base main         # gate uncommitted/PR diffs\n"
-        "  2. agentguard demo                          # 8 sample payloads\n"
-        "  3. agentguard hook claude < examples/pre-tool-use-block.json   # exit 2\n"
-        "  4. agentguard mcp --model claude-sonnet-4-5 -- npx -y <server-package>\n"
+        "  1. agentguard scan . --format md        # full repository audit (grade A-F)\n"
+        "  2. agentguard scan-diff --base main     # gate uncommitted/PR diffs\n"
+        "  3. agentguard demo                      # 8 sample payloads\n"
+        "  4. agentguard hook claude < examples/pre-tool-use-block.json   # exit 2\n"
+        "  5. agentguard mcp --model claude-sonnet-4-5 -- npx -y <server-package>\n"
     )
     _emit("\n".join(lines))
     return EXIT_OK
@@ -422,11 +605,30 @@ def cmd_scan_diff(args: argparse.Namespace) -> int:
         files=len(result.files),
         added_lines=result.added_lines,
     )
-    _emit(render_diff_result(result, as_json=args.json))
+    fmt = getattr(args, "format", None) or ("json" if args.json else "text")
+    _emit(_render_diff_output(result, fmt))
     exit_code = result.exit_code
     if result.decision == "warn" and (args.strict_warn or policy.strict_warn()):
         exit_code = EXIT_BLOCK
     return exit_code
+
+
+def _render_diff_output(result: DiffScanResult, fmt: str) -> str:
+    if fmt == "json":
+        return render_diff_result(result, as_json=True)
+    if fmt == "sarif":
+        return render_sarif(
+            result.findings,
+            root_label=None,
+            extra_properties={
+                "kind": "diff",
+                "addedLines": result.added_lines,
+                "files": list(result.files),
+            },
+        )
+    if fmt == "md":
+        return render_diff_markdown(result)
+    return render_diff_result(result, as_json=False)
 
 
 def render_diff_result(result: DiffScanResult, as_json: bool = False) -> str:
@@ -583,12 +785,39 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--policy", help="path to policy.json (default: ./.agentguard.json, else ~/.agentguard/policy.json)")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    scan = sub.add_parser("scan", help="scan a file or stdin for secrets and PII")
-    scan.add_argument("path", nargs="?", default="-", help="file to scan, or - for stdin (default)")
+    scan = sub.add_parser(
+        "scan", help="scan a file, a whole repository, or stdin for secrets, PII, dangerous shell/SQL"
+    )
+    scan.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="file or directory to scan; '-' or piped stdin reads stdin; default: '.' in a terminal",
+    )
     scan.add_argument("--context", default="auto", choices=["auto", "text", "command", "sql"])
-    scan.add_argument("--redact", action="store_true", help="print the masked copy of the input")
-    scan.add_argument("--json", action="store_true")
-    scan.add_argument("--strict-warn", action="store_true", help="exit 2 on warn as well")
+    scan.add_argument("--redact", action="store_true", help="print the masked copy of the input (single input)")
+    scan.add_argument("--json", action="store_true", help="JSON output (alias of --format json for directory scans)")
+    scan.add_argument(
+        "--format",
+        dest="format",
+        choices=["text", "json", "sarif", "md"],
+        help="report format: terminal text, JSON, SARIF 2.1.0 (GitHub Code Scanning), or a markdown audit report",
+    )
+    scan.add_argument(
+        "--fail-on",
+        dest="fail_on",
+        choices=["block", "warn", "none"],
+        default="block",
+        help="which finding level exits 2 (default: block; warn = block or warn; none = always 0)",
+    )
+    scan.add_argument("--baseline", metavar="PATH", help="ignore findings whose fingerprint is in this baseline file")
+    scan.add_argument(
+        "--write-baseline",
+        dest="write_baseline",
+        metavar="PATH",
+        help="write the current finding fingerprints to PATH as a baseline and exit 0",
+    )
+    scan.add_argument("--strict-warn", action="store_true", help="exit 2 on warn as well (single input)")
     scan.set_defaults(func=cmd_scan)
 
     check = sub.add_parser("check", help="check a command, SQL statement or text fragment")
@@ -641,10 +870,24 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.add_argument("server_argv", nargs=argparse.REMAINDER)
     mcp.set_defaults(func=cmd_mcp)
 
-    init = sub.add_parser("init", help="one-command onboarding: starter policy, project policy, Claude Code hook")
+    init = sub.add_parser("init", help="one-command onboarding: starter policy, project policy, Claude Code hook, Cursor MCP config")
     init.add_argument("--claude", action="store_true", help="register the PreToolUse hook in Claude Code settings")
     init.add_argument("--settings-path", help="Claude Code settings.json to merge into (implies --claude)")
     init.add_argument("--claude-settings", help="alias of --settings-path (0.1.x scripts)")
+    init.add_argument(
+        "--cursor",
+        action="store_true",
+        help="wrap every stdio MCP server in .cursor/mcp.json with the agentguard mcp proxy",
+    )
+    init.add_argument(
+        "--cursor-path",
+        help="Cursor mcp.json to merge into (implies --cursor; default: ./.cursor/mcp.json)",
+    )
+    init.add_argument(
+        "--target",
+        choices=["claude", "cursor", "all"],
+        help="configure targets in one go (claude, cursor, or all)",
+    )
     init.add_argument(
         "--policy",
         dest="init_policy",
@@ -663,6 +906,12 @@ def build_parser() -> argparse.ArgumentParser:
     diff_source.add_argument("--staged", action="store_true", help="scan staged changes (git diff --cached)")
     diff_source.add_argument("--stdin", action="store_true", help="read a unified diff from stdin")
     scan_diff.add_argument("--json", action="store_true")
+    scan_diff.add_argument(
+        "--format",
+        dest="format",
+        choices=["text", "json", "sarif", "md"],
+        help="report format: terminal text, JSON, SARIF 2.1.0, or a markdown audit report",
+    )
     scan_diff.add_argument("--strict-warn", action="store_true", help="exit 2 on warn as well")
     scan_diff.set_defaults(func=cmd_scan_diff)
 

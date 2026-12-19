@@ -1,5 +1,5 @@
 window.AGENTGUARD_PARITY = {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "engine": "shared with src/agentguard/data/rules.json",
   "cases": [
     {
@@ -50,7 +50,7 @@ window.AGENTGUARD_PARITY = {
     {
       "id": "stripe-key",
       "context": "text",
-      "input": "sk_live_\u0041bCdEfGhIjKlMnOp",
+      "input": "sk_live_AbCdEfGhIjKlMnOp",
       "decision": "block",
       "rules": [
         "secret.stripe_key"

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "agentguard",
+      "args": ["mcp", "--model", "claude-sonnet-4-5", "--", "npx", "-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${env:GITHUB_TOKEN}"
+      }
+    }
+  }
+}

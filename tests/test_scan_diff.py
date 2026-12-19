@@ -364,3 +364,60 @@ def test_git_clean_working_tree_exits_zero(git_repo, capsys):
     code, out, _ = run(["scan-diff"], capsys)
     assert code == 0
     assert "added=0" in out
+
+
+# ---------------------------------------------------------------------------
+# --format sarif | md
+def test_cli_stdin_sarif_format(monkeypatch, capsys):
+    diff = (
+        "diff --git a/settings.py b/settings.py\n"
+        "--- a/settings.py\n"
+        "+++ b/settings.py\n"
+        "@@ -1,1 +1,2 @@\n"
+        " DEBUG = True\n"
+        '+AWS_KEY = "' + AWS_KEY + '"\n'
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(diff))
+    code, out, _ = run(["scan-diff", "--stdin", "--format", "sarif"], capsys)
+    assert code == 2
+    doc = json.loads(out)
+    assert doc["version"] == "2.1.0"
+    results = doc["runs"][0]["results"]
+    assert results[0]["ruleId"] == "secret.aws_access_key_id"
+    assert results[0]["level"] == "error"
+    location = results[0]["locations"][0]["physicalLocation"]
+    assert location["artifactLocation"]["uri"] == "settings.py"
+    assert location["region"]["startLine"] == 2
+    assert results[0]["partialFingerprints"]["agentguard/v1"]
+    assert AWS_KEY not in out
+    assert doc["runs"][0]["properties"]["kind"] == "diff"
+
+
+def test_cli_stdin_markdown_format(monkeypatch, capsys):
+    diff = (
+        "diff --git a/app.py b/app.py\n"
+        "--- a/app.py\n"
+        "+++ b/app.py\n"
+        "@@ -0,0 +1,1 @@\n"
+        "+call 010-1234-5678 tomorrow\n"
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(diff))
+    code, out, _ = run(["scan-diff", "--stdin", "--format", "md"], capsys)
+    assert code == 0
+    assert "pull request diff" in out
+    assert "pii.kr_phone" in out
+    assert "app.py:1" in out
+    assert "https://rhrjgkrwk.github.io/agentguard/#pricing" in out
+
+
+def test_cli_diff_finding_carries_stable_fingerprint(monkeypatch, capsys):
+    line = "+AWS_KEY=" + AWS_KEY + "\n"
+    payloads = []
+    for _ in range(2):
+        monkeypatch.setattr("sys.stdin", io.StringIO(line))
+        code, out, _ = run(["scan-diff", "--stdin", "--json"], capsys)
+        assert code == 2
+        payloads.append(json.loads(out))
+    first = payloads[0]["findings"][0]["fingerprint"]
+    assert first
+    assert first == payloads[1]["findings"][0]["fingerprint"]

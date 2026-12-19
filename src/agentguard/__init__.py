@@ -10,7 +10,7 @@ Three protections in one zero-dependency package:
 from .engine import Finding, GuardEngine, ScanResult, mask_value, shannon_entropy
 from .rules import Rule, RuleSet
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = [
     "GuardEngine",
     "ScanResult",

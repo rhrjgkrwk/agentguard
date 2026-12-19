@@ -156,3 +156,188 @@ def test_global_policy_path_is_not_swallowed_by_init_flag(tmp_path, capsys):
     assert code == 0
     assert custom.exists()
     assert "policy written" in out
+
+
+# ---------------------------------------------------------------------------
+# Cursor MCP config (agentguard init --cursor / --target)
+def test_cursor_dry_run_plans_wrap_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    original = {
+        "mcpServers": {
+            "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}
+        }
+    }
+    mcp.write_text(json.dumps(original), encoding="utf-8")
+
+    code, out, _ = run(["init", "--cursor", "--dry-run"], capsys)
+    assert code == 0
+    assert "would update" in out
+    assert "wrap 1 server(s)" in out
+    assert "agent" + "guard mcp -- <command>" in out
+    assert mcp.read_text(encoding="utf-8") == json.dumps(original)
+    assert not mcp.with_suffix(".json.bak").exists()
+
+
+def test_cursor_wraps_servers_preserves_env_and_backup(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    original = {
+        "theme": "dark",
+        "mcpServers": {
+            "github": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-github"],
+                "env": {"GITHUB_TOKEN": "${env:GITHUB_TOKEN}"},
+            },
+            "postgres": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-postgres", "postgresql://localhost/app"],
+                "cwd": "/tmp",
+            },
+            "remote": {"url": "https://example.com/mcp"},
+        },
+    }
+    mcp.write_text(json.dumps(original), encoding="utf-8")
+
+    code, out, _ = run(["init", "--cursor"], capsys)
+    assert code == 0
+    assert "Cursor MCP config updated" in out
+    assert "wrapped: github, postgres" in out
+
+    data = json.loads(mcp.read_text(encoding="utf-8"))
+    assert data["theme"] == "dark"
+    github = data["mcpServers"]["github"]
+    assert github["command"] == "agentguard"
+    assert github["args"] == ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"]
+    assert github["env"] == {"GITHUB_TOKEN": "${env:GITHUB_TOKEN}"}
+    postgres = data["mcpServers"]["postgres"]
+    assert postgres["command"] == "agentguard"
+    assert postgres["args"] == [
+        "mcp",
+        "--",
+        "npx",
+        "-y",
+        "@modelcontextprotocol/server-postgres",
+        "postgresql://localhost/app",
+    ]
+    assert postgres["cwd"] == "/tmp"
+    assert data["mcpServers"]["remote"] == {"url": "https://example.com/mcp"}
+
+    backup = mcp.with_suffix(".json.bak")
+    assert backup.exists()
+    assert json.loads(backup.read_text(encoding="utf-8")) == original
+
+    # A second run is a no-op and never nests agentguard mcp -- inside itself.
+    snapshot = mcp.read_text(encoding="utf-8")
+    code, out, _ = run(["init", "--cursor"], capsys)
+    assert code == 0
+    assert "already guarded" in out
+    assert mcp.read_text(encoding="utf-8") == snapshot
+
+
+def test_cursor_unreadable_json_is_backed_up_and_replaced(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    mcp.write_text("{not valid json", encoding="utf-8")
+
+    code, out, _ = run(["init", "--cursor"], capsys)
+    assert code == 0
+    assert "backed up and replaced" in out
+    assert mcp.with_suffix(".json.bak").read_text(encoding="utf-8") == "{not valid json"
+    data = json.loads(mcp.read_text(encoding="utf-8"))
+    assert data == {"mcpServers": {}}
+
+
+def test_cursor_weird_shapes_do_not_crash(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    mcp.write_text(
+        json.dumps({"mcpServers": {"broken": "oops", "nocommand": {"url": "x"}, "ok": {"command": "uvx", "args": ["tool"]}}}),
+        encoding="utf-8",
+    )
+    code, out, _ = run(["init", "--cursor"], capsys)
+    assert code == 0
+    data = json.loads(mcp.read_text(encoding="utf-8"))
+    assert data["mcpServers"]["broken"] == "oops"
+    assert data["mcpServers"]["nocommand"] == {"url": "x"}
+    assert data["mcpServers"]["ok"]["command"] == "agentguard"
+    assert data["mcpServers"]["ok"]["args"] == ["mcp", "--", "uvx", "tool"]
+
+
+def test_cursor_creates_template_when_missing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    code, out, _ = run(["init", "--cursor"], capsys)
+    assert code == 0
+    assert "created" in out
+    assert "agentguard mcp -- <command>" in out
+    data = json.loads(mcp.read_text(encoding="utf-8"))
+    assert data == {"mcpServers": {}}
+
+
+def test_cursor_path_flag_implies_cursor(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    custom = tmp_path / "custom" / "mcp.json"
+    custom.parent.mkdir(parents=True)
+    custom.write_text(json.dumps({"mcpServers": {"s": {"command": "node", "args": ["srv.js"]}}}), encoding="utf-8")
+    code, out, _ = run(["init", "--cursor-path", str(custom)], capsys)
+    assert code == 0
+    data = json.loads(custom.read_text(encoding="utf-8"))
+    assert data["mcpServers"]["s"]["args"] == ["mcp", "--", "node", "srv.js"]
+    assert not (tmp_path / ".cursor").exists()
+
+
+def test_init_target_all_configures_claude_and_cursor(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    claude_dir = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    mcp.write_text(json.dumps({"mcpServers": {"s": {"command": "node", "args": ["srv.js"]}}}), encoding="utf-8")
+
+    code, out, _ = run(["init", "--target", "all"], capsys)
+    assert code == 0
+    claude_data = json.loads((claude_dir / "settings.json").read_text(encoding="utf-8"))
+    assert "agentguard hook claude" in json.dumps(claude_data["hooks"]["PreToolUse"])
+    cursor_data = json.loads(mcp.read_text(encoding="utf-8"))
+    assert cursor_data["mcpServers"]["s"]["command"] == "agentguard"
+
+
+def test_init_target_cursor_only_does_not_touch_claude(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    claude_dir = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    code, out, _ = run(["init", "--target", "cursor", "--dry-run"], capsys)
+    assert code == 0
+    assert not claude_dir.exists()
+    assert not (tmp_path / ".cursor").exists()
+
+
+def test_plain_init_still_does_not_create_cursor_config(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = run(["init"], capsys)
+    assert code == 0
+    assert not (tmp_path / ".cursor").exists()
+
+
+def test_cursor_detects_already_wrapped_variants(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    original = {
+        "mcpServers": {
+            "a": {"command": "/usr/local/bin/agentguard", "args": ["mcp", "--", "npx", "-y", "x"]},
+            "b": {"command": "npx", "args": ["-y", "agentguard", "mcp", "--", "node", "s.js"]},
+        }
+    }
+    mcp.write_text(json.dumps(original), encoding="utf-8")
+    code, out, _ = run(["init", "--cursor"], capsys)
+    assert code == 0
+    assert "already guarded" in out
+    assert json.loads(mcp.read_text(encoding="utf-8")) == original
+    assert not mcp.with_suffix(".json.bak").exists()

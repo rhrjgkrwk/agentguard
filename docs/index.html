@@ -4,16 +4,16 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>AgentGuard — guardrails for AI coding agents (secrets, destructive commands, spend)</title>
-<meta name="description" content="AgentGuard is a zero-dependency CLI, Claude Code hook and MCP proxy that blocks leaked secrets, destructive shell/SQL and runaway token spend before the agent acts. Try the rule engine in your browser." />
+<meta name="description" content="AgentGuard is a zero-dependency CLI, Claude Code hook, Cursor MCP wrapper and MCP proxy that blocks leaked secrets, destructive shell/SQL and runaway token spend before the agent acts — and audits a whole repository with a grade, SARIF and a markdown report." />
 <link rel="canonical" href="https://rhrjgkrwk.github.io/agentguard/" />
 <meta name="theme-color" content="#070a0f" />
 <meta property="og:type" content="website" />
 <meta property="og:title" content="AgentGuard — guardrails for AI coding agents" />
-<meta property="og:description" content="Blocks leaked secrets, destructive commands and runaway token spend in Claude Code, Cursor and any MCP client. 57 rules, zero dependencies, local audit log." />
+<meta property="og:description" content="Blocks leaked secrets, destructive commands and runaway token spend in Claude Code, Cursor and any MCP client. Audits a whole repo with a grade A-F, SARIF 2.1.0 and a markdown report. 57 rules, zero dependencies." />
 <meta property="og:url" content="https://rhrjgkrwk.github.io/agentguard/" />
 <meta name="twitter:card" content="summary" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2335e08a'/%3E%3Cpath d='M16 6l8 3v7c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V9l8-3z' fill='%23071310'/%3E%3C/svg%3E" />
-<link rel="stylesheet" href="assets/site.css?v=0.2.0-1" />
+<link rel="stylesheet" href="assets/site.css?v=0.3.0-1" />
 </head>
 <body>
 
@@ -28,6 +28,7 @@
     <nav class="nav-links">
       <a href="#demo">Live demo</a>
       <a href="#video">60s demo</a>
+      <a href="#audit">Repo audit</a>
       <a href="#rules">Rules</a>
       <a href="#install">Install</a>
       <a href="#action">GitHub Action</a>
@@ -50,7 +51,8 @@
         <p class="lede">
           AgentGuard sits between Claude Code, Cursor and any MCP client and the systems they touch.
           It blocks leaked credentials, destructive shell and SQL, and runaway token spend —
-          locally, in a few milliseconds, with an audit trail you own.
+          locally, in a few milliseconds, with an audit trail you own. New in 0.3.0:
+          <code>agentguard scan .</code> grades a whole repository A–F and exports SARIF 2.1.0 or a markdown report.
         </p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#demo">Test the rule engine <small>↓ no install</small></a>
@@ -265,6 +267,54 @@
     </div>
   </section>
 
+  <!-- ============================ REPO AUDIT (0.3.0) ============================ -->
+  <section id="audit">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">New in 0.3.0 · whole-repository audit</div>
+        <h2>Is your repo safe? One command, one grade, one report your team can read</h2>
+        <p><code>agentguard scan [PATH]</code> walks a repository, honours <code>.gitignore</code>, skips <code>.git</code>, <code>node_modules</code>, <code>dist</code>, <code>build</code>, <code>__pycache__</code>, <code>.venv</code>, binaries and files over 1 MB, and evaluates every line with the same 57 rules as the hook. It prints a grade A–F (100-point score), a severity distribution and masked findings — and can emit <strong>SARIF 2.1.0</strong> for GitHub Code Scanning or a paste-ready <strong>markdown audit report</strong>.</p>
+      </div>
+      <div class="install-grid">
+        <div class="code-card">
+          <div class="chead"><span>terminal · exit 2 on a block</span><button class="copy" data-copy="agentguard scan .">copy</button></div>
+          <pre>$ agentguard scan .
+AgentGuard <span class="g">0.3.0</span> · repository scan
+root: . · 128 files scanned · 412 skipped (excluded-dir 2, gitignore 3, binary 4) · 5,840 lines · 148 ms
+<span class="y">GRADE C (60/100)</span> · <span class="r">BLOCK</span> · 2 finding(s) (2 block, 0 warn) · exit 2
+  <span class="r">BLOCK src/config.py:14  [secret.aws_access_key_id] critical/block  AKIA…MPLE</span>  AWS access key ID
+  <span class="r">BLOCK db/migrate.sql:2  [sql.delete_no_where] high/block  DELETE FROM</span>  Deletes every row in the table
+
+Next: agentguard scan . --format md &gt; AGENTGUARD_AUDIT.md · --format sarif &gt; agentguard.sarif
+      --write-baseline .agentguard-baseline.json</pre>
+        </div>
+        <div class="code-card">
+          <div class="chead"><span>formats, baseline, fail-on</span><button class="copy" data-copy="agentguard scan . --format md &gt; AGENTGUARD_AUDIT.md">copy</button></div>
+          <pre><span class="c"># markdown audit report — grade, severity table, masked findings, next steps</span>
+agentguard scan . <span class="g">--format md</span> &gt; AGENTGUARD_AUDIT.md
+
+<span class="c"># SARIF 2.1.0 — upload to GitHub Code Scanning (Security tab)</span>
+agentguard scan . <span class="g">--format sarif</span> &gt; agentguard.sarif
+
+<span class="c"># accept legacy debt once, then fail only on new leaks</span>
+agentguard scan . <span class="g">--write-baseline</span> .agentguard-baseline.json
+agentguard scan . <span class="g">--baseline</span> .agentguard-baseline.json <span class="g">--fail-on warn</span>
+
+<span class="c"># only the lines a pull request adds — same reports</span>
+agentguard scan-diff --base main <span class="g">--format md</span></pre>
+        </div>
+      </div>
+      <div class="video-meta">
+        <span class="action-badge">--format text|json|sarif|md</span>
+        <span class="action-badge">--fail-on block|warn|none</span>
+        <span class="action-badge">--baseline / --write-baseline · fingerprint = file+rule+line hash</span>
+        <span class="action-badge">grade A–F · 100-point score</span>
+        <span class="action-badge">.gitignore aware · skips binaries &amp; &gt;1 MB files</span>
+        <span class="action-badge">SARIF 2.1.0 · error = block · warning = warn</span>
+      </div>
+    </div>
+  </section>
+
   <!-- ============================ RULEBOOK ============================ -->
   <section id="rules">
     <div class="wrap">
@@ -298,24 +348,27 @@
       <div class="section-head">
         <div class="kicker">Install</div>
         <h2>Wired into your agent in about two minutes</h2>
-        <p>Python 3.9+, no runtime dependencies. Install straight from <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub</a>, or use the 51 KB wheel served from this page — the install works today without waiting for the PyPI release; the audit log is a file you can read with <code>tail</code>.</p>
+        <p>Python 3.9+, no runtime dependencies. Install straight from <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub</a>, or use the 66 KB wheel served from this page — the install works today without waiting for the PyPI release; the audit log is a file you can read with <code>tail</code>.</p>
       </div>
       <div class="install-grid">
         <div class="code-card">
-          <div class="chead"><span>1 · install + one-command onboarding</span><button class="copy" data-copy="pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl && agentguard init --claude && agentguard demo">copy</button></div>
+          <div class="chead"><span>1 · install + one-command onboarding</span><button class="copy" data-copy="pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl && agentguard scan . --format md && agentguard init --claude && agentguard demo">copy</button></div>
           <pre><span class="c"># from GitHub (source)</span>
 pip install <span class="g">git+https://github.com/rhrjgkrwk/agentguard.git</span>
 <span class="c"># wheel hosted on this page — no account needed</span>
-pipx install <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl</span>
+pipx install <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl</span>
 <span class="c"># or inside a virtualenv</span>
-pip install  <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl</span>
+pip install  <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl</span>
+
+<span class="c"># full repo audit: grade A-F, masked findings, markdown report</span>
+agentguard scan . --format md &gt; AGENTGUARD_AUDIT.md
 
 <span class="c"># one command: policy + Claude Code hook (idempotent, backup kept)</span>
 agentguard init --claude
 agentguard demo</pre>
         </div>
         <div class="code-card">
-          <div class="chead"><span>2 · claude code hook</span><button class="copy" data-copy="agentguard init --claude">copy</button></div>
+          <div class="chead"><span>2 · claude code + cursor onboarding</span><button class="copy" data-copy="agentguard init --claude">copy</button></div>
           <pre><span class="c"># merges the hook into ~/.claude/settings.json, keeps a .bak</span>
 agentguard init --claude
 
@@ -323,23 +376,22 @@ agentguard init --claude
 agentguard init --claude --dry-run
 agentguard init --claude --settings-path ~/.claude/settings.json
 
-<span class="c"># optional: commit a project policy as .agentguard.json</span>
-agentguard init --policy
+<span class="c"># Cursor: wrap every stdio MCP server in .cursor/mcp.json (backup kept, idempotent)</span>
+agentguard init --cursor
+agentguard init --target all       <span class="c"># Claude Code + Cursor in one go</span>
 
-<span class="c"># hook added (existing hooks preserved, never duplicated)</span>
-{
-  "hooks": {
-    "PreToolUse": [{
-      "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*",
-      "hooks": [{ "type": "command",
-                  "command": "agentguard hook claude" }]
-    }]
-  }
-}</pre>
+<span class="c"># .cursor/mcp.json entry after init (env and other keys kept)</span>
+{ "mcpServers": { "github": {
+  "command": "agentguard",
+  "args": ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"]
+} } }
+
+<span class="c"># optional: commit a project policy as .agentguard.json</span>
+agentguard init --policy</pre>
         </div>
         <div class="code-card">
           <div class="chead"><span>3 · mcp proxy</span><button class="copy" data-copy="agentguard mcp -- npx -y @modelcontextprotocol/server-github">copy</button></div>
-          <pre><span class="c"># any MCP server, guarded</span>
+          <pre><span class="c"># any MCP server, guarded (Cursor: agentguard init --cursor wraps it for you)</span>
 agentguard mcp --model claude-sonnet-4-5 \
   -- npx -y @modelcontextprotocol/server-github
 
@@ -357,6 +409,10 @@ agentguard check -c <span class="y">"rm -rf /"</span>
 
 agentguard check -s <span class="y">"DELETE FROM customers;"</span>
 <span class="r">BLOCK  exit=2  [sql.delete_no_where]</span>
+
+<span class="c"># whole repo audit: grade + SARIF + markdown</span>
+agentguard scan . --format md &gt; AGENTGUARD_AUDIT.md
+agentguard scan . --format sarif &gt; agentguard.sarif
 
 <span class="c"># PR diff: scans only the lines the diff adds</span>
 agentguard scan-diff --base main
@@ -510,11 +566,11 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
         </details>
         <details>
           <summary>Does scan-diff scan the whole repository?</summary>
-          <p>No. It parses a unified diff (<code>git diff</code>, <code>--staged</code>, <code>--base REF</code> or <code>--stdin</code>) and evaluates only the added lines, reporting <code>file:line</code>, rule id, severity and a masked match. Removed lines are ignored, warn-level findings exit 0 unless <code>--strict-warn</code> is set, and a committed <code>.agentguard.json</code> project policy applies to every run from that directory.</p>
+          <p><code>scan-diff</code> only scans the added (<code>+</code>) lines of a diff (<code>git diff</code>, <code>--staged</code>, <code>--base REF</code> or <code>--stdin</code>). For the whole repository use <code>agentguard scan [PATH]</code>: it walks the tree while honouring <code>.gitignore</code> and default exclusions, prints a grade A–F, and emits text, JSON, SARIF 2.1.0 or a markdown report. <code>--baseline</code> / <code>--write-baseline</code> ignore existing fingerprints so only new leaks fail with exit 2, and <code>--fail-on block|warn|none</code> sets the threshold.</p>
         </details>
         <details>
-          <summary>What is shipping next after 0.2.0?</summary>
-          <p>0.2.0 shipped the one-command <code>agentguard init --claude</code>, <code>agentguard scan-diff</code>, the composite GitHub Action (<code>uses: rhrjgkrwk/agentguard@main</code>) and the 60-second demo. Next: PyPI/npm distribution, Cursor/Windsurf hook adapters, and the hosted Pro layer (audit retention, Slack alerts). The <a href="#changelog">shipping log</a> lists exactly what is in each release.</p>
+          <summary>What is shipping next after 0.3.0?</summary>
+          <p>0.3.0 shipped the whole-repository audit (<code>agentguard scan [PATH]</code>) with SARIF 2.1.0, a markdown report, fingerprint baselines and <code>--fail-on</code>; <code>scan-diff --format sarif|md</code>; <code>agentguard init --cursor</code> / <code>--target all</code> for Cursor MCP wrapping; and draft MCP Registry metadata. Next: PyPI/npm distribution, publishing to the MCP Registry, and the hosted Pro layer (audit retention, Slack alerts). The <a href="#changelog">shipping log</a> lists exactly what is in each release.</p>
         </details>
       </div>
     </div>
@@ -525,14 +581,19 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
     <div class="wrap">
       <div class="section-head">
         <div class="kicker">Shipping log</div>
-        <h2>What is actually in 0.2.0</h2>
+        <h2>What is actually in 0.3.0</h2>
         <p>Written down so the next version is measured against something instead of a feeling.</p>
       </div>
       <div class="grid-3">
         <article class="card">
+          <div class="count">0.3.0 · 2026-12-19</div>
+          <h3>Shipped</h3>
+          <p>Whole-repository audit <code>agentguard scan [PATH]</code> (.gitignore aware, skips <code>.git</code>, <code>node_modules</code>, <code>dist</code>, <code>build</code>, <code>__pycache__</code>, <code>.venv</code>, binaries and &gt;1 MB files) with grade A–F, <code>--format text|json|sarif|md</code>, SARIF 2.1.0 for GitHub Code Scanning, a markdown audit report, <code>--fail-on block|warn|none</code> and fingerprint <code>--baseline</code>/<code>--write-baseline</code>; <code>scan-diff --format sarif|md</code>; <code>agentguard init --cursor</code> and <code>--target claude|cursor|all</code> wrapping Cursor <code>.cursor/mcp.json</code> servers with a backup; <code>server.json</code> MCP Registry metadata draft; 442 automated tests; 57 rules unchanged and still pinned to the browser engine by 146 parity cases.</p>
+        </article>
+        <article class="card">
           <div class="count">0.2.0 · 2026-12-18</div>
           <h3>Shipped</h3>
-          <p>One-command onboarding <code>agentguard init --claude</code> (merges the PreToolUse hook into existing settings, keeps a backup, never duplicates, <code>--dry-run</code>, <code>--policy</code> project file); <code>agentguard scan-diff</code> (<code>--base</code>, <code>--staged</code>, <code>--stdin</code>); the composite <a href="https://github.com/rhrjgkrwk/agentguard/blob/main/action.yml" target="_blank" rel="noopener">GitHub Action</a>; a 47.5-second demo video; 412 automated tests; 57 rules unchanged and still pinned to the browser engine by 146 parity cases.</p>
+          <p>One-command onboarding <code>agentguard init --claude</code> (merges the PreToolUse hook into existing settings, keeps a backup, never duplicates, <code>--dry-run</code>, <code>--policy</code> project file); <code>agentguard scan-diff</code> (<code>--base</code>, <code>--staged</code>, <code>--stdin</code>); the composite <a href="https://github.com/rhrjgkrwk/agentguard/blob/main/action.yml" target="_blank" rel="noopener">GitHub Action</a>; a 47.5-second demo video; 412 automated tests.</p>
         </article>
         <article class="card">
           <div class="count">0.1.0 · 2026-12-17</div>
@@ -542,7 +603,7 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
         <article class="card">
           <div class="count">next</div>
           <h3>Distribution + the paid layer</h3>
-          <p>PyPI and npm distribution, Cursor/Windsurf hook adapters, and the hosted Pro/Team layer: audit retention, Slack/Telegram anomaly alerts, central policy push and finance/SOC 2 rule packs. That is what the early-access form measures demand for.</p>
+          <p>PyPI and npm distribution, publishing <code>server.json</code> to the MCP Registry, and the hosted Pro/Team layer: audit retention, Slack/Telegram anomaly alerts, central policy push and finance/SOC 2 rule packs. That is what the early-access form measures demand for.</p>
         </article>
       </div>
     </div>
@@ -624,7 +685,7 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
     <span>AgentGuard · MIT · built for agents that run unattended</span>
     <a href="rules.json" target="_blank" rel="noopener">rules.json</a>
     <a href="parity.json" target="_blank" rel="noopener">parity fixtures</a>
-    <a href="downloads/agentguard-0.2.0-py3-none-any.whl">wheel 51 KB</a>
+    <a href="downloads/agentguard-0.3.0-py3-none-any.whl">wheel 66 KB</a>
     <a href="assets/demo.mp4">60s demo (0.7 MB)</a>
     <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub ↗</a>
     <a href="#install">Install</a>
@@ -636,7 +697,7 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
 
 <script src="rules.js"></script>
 <script src="parity.json.js"></script>
-<script src="assets/engine.js?v=0.2.0-1"></script>
-<script src="assets/app.js?v=0.2.0-1"></script>
+<script src="assets/engine.js?v=0.3.0-1"></script>
+<script src="assets/app.js?v=0.3.0-1"></script>
 </body>
 </html>

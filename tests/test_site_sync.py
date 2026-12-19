@@ -59,9 +59,17 @@ def test_page_has_the_required_product_sections():
         "interactive tester": 'id="demo"',
         "rulebook": 'id="rule-rows"',
         "install guide (github)": "git+https://github.com/rhrjgkrwk/agentguard.git",
-        "install guide (wheel)": "https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.2.0-py3-none-any.whl",
+        "install guide (wheel)": "https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl",
         "one-command onboarding": "agentguard init --claude",
+        "cursor onboarding": "agentguard init --cursor",
+        "cursor mcp config": ".cursor/mcp.json",
         "diff scanner": "agentguard scan-diff",
+        "repo audit section": 'id="audit"',
+        "repo audit markdown": "agentguard scan . --format md",
+        "repo audit sarif": "agentguard scan . --format sarif",
+        "repo audit baseline": "--write-baseline",
+        "repo audit fail-on": "--fail-on block|warn|none",
+        "changelog 0.3.0": "0.3.0 · 2026-12-19",
         "demo video": '<video controls',
         "demo video source": "assets/demo.mp4",
         "github action": "uses: rhrjgkrwk/agentguard@main",
@@ -90,22 +98,53 @@ def test_demo_video_and_poster_are_published():
 
 def test_readme_links_wheel_video_and_action():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "agentguard-0.2.0-py3-none-any.whl" in readme
+    assert "agentguard-0.3.0-py3-none-any.whl" in readme
     assert "<video controls" in readme
     assert "uses: rhrjgkrwk/agentguard@main" in readme
     assert "agentguard init --claude" in readme
+    assert "agentguard init --cursor" in readme
     assert "agentguard scan-diff" in readme
+    assert "agentguard scan . --format sarif" in readme
+    assert "agentguard scan . --format md" in readme
+    assert "--write-baseline" in readme
+    assert "server.json" in readme
+    assert "mcp-name: io.github.rhrjgkrwk/agentguard" in readme
 
 
 def test_wheel_is_published_and_linked():
-    wheel = DOCS / "downloads" / "agentguard-0.2.0-py3-none-any.whl"
+    wheel = DOCS / "downloads" / "agentguard-0.3.0-py3-none-any.whl"
     assert wheel.exists(), "build it with: python -m pip wheel . -w dist --no-deps && cp dist/*.whl docs/downloads/"
     html = (DOCS / "index.html").read_text(encoding="utf-8")
     assert wheel.name in html
     assert "pipx install" in html
     assert "https://rhrjgkrwk.github.io/agentguard/downloads/" in html
     assert "https://github.com/rhrjgkrwk/agentguard" in html
+    assert not (DOCS / "downloads" / "agentguard-0.2.0-py3-none-any.whl").exists()
     assert not (DOCS / "downloads" / "agentguard-0.1.0-py3-none-any.whl").exists()
+
+
+def test_server_json_and_package_metadata_match_version():
+    from agentguard import __version__
+
+    server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
+    assert server["name"] == "io.github.rhrjgkrwk/agentguard"
+    assert server["version"] == __version__
+    assert server["$schema"].startswith("https://static.modelcontextprotocol.io/schemas/")
+    assert server["repository"]["url"] == "https://github.com/rhrjgkrwk/agentguard"
+    package = server["packages"][0]
+    assert package["registryType"] == "pypi"
+    assert package["identifier"] == "agentguard"
+    assert package["version"] == __version__
+    assert package["transport"] == {"type": "stdio"}
+
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'^version\s*=\s*"' + re.escape(__version__) + r'"', text, re.MULTILINE)
+    keywords_match = re.search(r"^keywords\s*=\s*(\[.*\])\s*$", text, re.MULTILINE)
+    assert keywords_match
+    keywords = set(json.loads(keywords_match.group(1)))
+    for token in ("mcp", "claude-code", "cursor", "security", "guardrails", "ai-agent"):
+        assert token in keywords, token
+    assert '"Topic :: Security"' in text
 
 
 def test_waitlist_form_posts_to_every_question():
