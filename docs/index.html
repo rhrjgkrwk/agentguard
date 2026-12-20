@@ -466,7 +466,7 @@ $ agentguard report <span class="g">--scan-json scan.json --format md</span></pr
   "extra_detectors": [
     { "id": "pii.kr_bank_account", "name": "Korean bank account number",
       "category": "pii", "context": "text", "severity": "high", "action": "block",
-      "regex": "(?<![\\d-])(?:\\d{2,6}-\\d{2,6}-\\d{6,8}|\\d{3}-\\d{6}-\\d{2,5}|\\d{4}-\\d{2}-\\d{7})(?![\\d-])" }
+      "regex": "(?&lt;![\\d-])(?:\\d{2,6}-\\d{2,6}-\\d{6,8}|\\d{3}-\\d{6}-\\d{2,5}|\\d{4}-\\d{2}-\\d{7})(?![\\d-])" }
   ]
 }
 <span class="c"># 110-123-456789 · 123456-01-234567 · 3333-01-2345678 block —</span>
