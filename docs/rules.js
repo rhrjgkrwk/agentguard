@@ -1,6 +1,6 @@
 window.AGENTGUARD_RULES = {
-  "version": "0.3.0",
-  "updated": "2026-12-19",
+  "version": "0.4.0",
+  "updated": "2026-12-20",
   "notes": "Single source of truth for every AgentGuard rule. The Python engine (src/agentguard/engine.py) and the browser rule tester in docs/assets/engine.js both load this file. Patterns must stay compatible with Python re and JavaScript RegExp: no inline flags (use the flags field), no Python-only syntax.",
   "defaults": {
     "warn_permission": "ask",

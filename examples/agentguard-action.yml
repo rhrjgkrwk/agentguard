@@ -1,6 +1,8 @@
-# Drop this into .github/workflows/agentguard.yml in any repository.
-# Every pull request and push is checked with `agentguard scan-diff`; a secret, PII or
-# destructive SQL/shell line added by the diff fails the job with exit code 2.
+# Drop this into .github/workflows/agentguard.yml in any repository
+# (or run `agentguard init --github-action` to generate it).
+# Every pull request and push is checked; a secret, PII or destructive SQL/shell line
+# added by the diff fails the job with exit code 2, and with summary: 'true' the grade /
+# block card is written to the job Step Summary. Set mode: scan to audit the whole repo.
 name: agentguard
 
 on:
@@ -19,9 +21,17 @@ jobs:
         with:
           fetch-depth: 0   # full history so the PR diff is computed against the merge-base
 
-      - name: AgentGuard diff scan
+      - name: AgentGuard audit
         uses: rhrjgkrwk/agentguard@main
-        # with:
-        #   base: ${{ github.event.pull_request.base.sha }}
-        #   strict-warn: 'true'
-        #   args: '--json'
+        with:
+          mode: scan            # diff (default, added PR lines only) | scan (whole repo, grade A-F)
+          scan-path: .
+          format: text          # text | md | sarif | json
+          fail-on: block        # block | warn | none
+          summary: 'true'       # markdown grade/block card -> $GITHUB_STEP_SUMMARY
+          # baseline: .agentguard-baseline.json   # ignore legacy debt (agentguard scan . --write-baseline ...)
+          # sarif-output: agentguard.sarif        # for github/codeql-action/upload-sarif
+          # legacy 0.2.0 inputs still work:
+          # base: ${{ github.event.pull_request.base.sha }}
+          # strict-warn: 'true'
+          # args: '--json'

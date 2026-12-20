@@ -440,6 +440,29 @@
     }
   })();
 
+  // -------------------------------------------------------- preset tabs
+  (function presetTabs() {
+    var buttons = $$("[data-preset-tab]");
+    if (!buttons.length) return;
+    var panes = $$("[data-preset-pane]");
+    function select(name) {
+      buttons.forEach(function (btn) {
+        var active = btn.getAttribute("data-preset-tab") === name;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      panes.forEach(function (pane) {
+        pane.classList.toggle("hidden", pane.getAttribute("data-preset-pane") !== name);
+      });
+    }
+    buttons.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        select(btn.getAttribute("data-preset-tab"));
+      });
+    });
+    select(buttons[0].getAttribute("data-preset-tab"));
+  })();
+
   // ----------------------------------------------------------- waitlist
   (function waitlist() {
     var form = $("#wl-form");

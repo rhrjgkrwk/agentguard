@@ -1,23 +1,23 @@
-# AgentGuard 0.3.0 — launch post drafts (ready to paste)
+# AgentGuard 0.4.0 — launch post drafts (ready to paste)
 
 **Status: drafts only. Nothing has been posted to any community.** Post them manually from
 the account you want associated with the project. All numbers below are measured from the
-0.3.0 release (2026-12-19) and can be re-verified with the commands at the bottom.
+0.4.0 release (2026-12-20) and can be re-verified with the commands at the bottom.
 
 Links used in every draft:
 
 - Live page + demo video + browser tester: https://rhrjgkrwk.github.io/agentguard/
 - Source (MIT): https://github.com/rhrjgkrwk/agentguard
 - Wheel (hosted on GitHub Pages, no PyPI account needed yet):
-  `pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl`
+  `pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl`
 
 Verified facts (use only these):
 
 - 57 rules: 20 secret, 7 PII, 18 shell, 12 SQL (`rules.json` is the single source of truth
   for both the Python CLI and the in-browser tester).
-- 442 automated tests pass (`pytest`), 146 Python↔JS parity cases with 0 mismatches,
+- 494 automated tests pass (`pytest`), 146 Python↔JS parity cases with 0 mismatches,
   64 browser self-test cases.
-- 0 runtime dependencies, Python 3.9+, 51 KB wheel, MIT.
+- 0 runtime dependencies, Python 3.9+, 89 KB wheel, MIT.
 - In-process engine decision: ~0.03 ms median (2,000 runs); CLI process wall time ~68 ms
   median from a fresh venv, including Python startup.
 - Exit codes: 0 allowed, 2 blocked (by rule, spend budget, or `scan-diff`), 1 usage error.
@@ -31,6 +31,21 @@ Verified facts (use only these):
   report, `--fail-on block|warn|none`, fingerprint `--baseline`/`--write-baseline`),
   `scan-diff --format sarif|md`, `agentguard init --cursor` / `--target all` (wraps
   `.cursor/mcp.json` servers with a backup), MCP Registry metadata draft `server.json`.
+- 0.4.0 additions: audit/compliance report `agentguard report [--log PATH] [--since 7d|30d|YYYY-MM-DD|all]`
+  (`[--scan-json PATH] [--format text|md|html|json] [--out PATH]`) — KPI cards, rule
+  ranking, masked recent blocks, SpendGuard token/cost totals and budget burn; a
+  single-file dark-mode HTML export with zero JS/CDN and a `#pricing` CTA; empty/missing log
+  is a clean empty-state report with exit 0. Four policy presets `balanced`, `strict`,
+  `ci-only`, `fintech-kr` via `agentguard policy list|show|init|validate` (validation checks
+  JSON keys, rule ids, actions/severities, SpendGuard budgets, regexes; exit 1 on errors);
+  `fintech-kr` blocks every secret/SQL rule plus KR RRN, card, business number, phone and a
+  new `pii.kr_bank_account` extra detector. `agentguard init --github-action`
+  (`--target claude|cursor|github-action|all`, `--workflow-path`, idempotent, backup on
+  `--force`) writes `.github/workflows/agentguard.yml` (`mode: scan`, `summary: 'true'`),
+  and `init --policy --preset <name>` starts a project policy from a preset. GitHub Action
+  v0.4.0 adds `mode` (`diff` default | `scan`), `scan-path`, `format`, `baseline`,
+  `fail-on`, `sarif-output` and `summary` (default `true` → markdown grade/block card in
+  `$GITHUB_STEP_SUMMARY` on passing and failing runs).
 - Not on PyPI or npm yet (wheel URL only). Windows is untested. Rules are regex + checksum
   heuristics, not an AST — say so if asked.
 
@@ -68,8 +83,20 @@ AgentGuard is a zero-dependency Python CLI that sits in front of the tool call:
   and masked findings, and exports SARIF 2.1.0 for GitHub Code Scanning (`--format sarif`)
   or a markdown report (`--format md`). A fingerprint baseline (`--write-baseline` /
   `--baseline`) ignores legacy debt so only new leaks fail CI.
+- **Audit report** (0.4.0): `agentguard report --format html --out audit-report.html` reads
+  `~/.agentguard/audit.jsonl` and produces one self-contained dark-mode report (KPI cards,
+  rule ranking, masked recent blocks, SpendGuard budget burn) with no CDN or JavaScript;
+  `--format md|json` for PRs/Slack, `--since 7d|30d|YYYY-MM-DD|all`, and `--scan-json` to
+  merge the repo grade.
+- **Policy presets** (0.4.0): `agentguard policy init --preset balanced|strict|ci-only|fintech-kr`
+  writes a committable `.agentguard.json`; `agentguard policy validate` checks it (rule ids,
+  actions, SpendGuard budgets, regexes). The `fintech-kr` profile blocks Korean RRN, card,
+  business number, phone and bank account numbers.
+- **GitHub Action v0.4.0**: `mode: diff|scan`, `scan-path`, `format`, `baseline`,
+  `fail-on`, `sarif-output`, and `summary: 'true'` (default) writes a markdown grade/block
+  card into `$GITHUB_STEP_SUMMARY`; `agentguard init --github-action` generates the workflow.
 
-Numbers: 57 rules (20 secret, 7 PII, 18 shell, 12 SQL), 442 tests, 0 runtime deps, 66 KB
+Numbers: 57 rules (20 secret, 7 PII, 18 shell, 12 SQL), 494 tests, 0 runtime deps, 89 KB
 wheel, MIT. The rule engine decides in ~0.03 ms; a full CLI invocation is ~68 ms including
 Python startup. Nothing leaves the machine: the audit log is a local JSONL file (0600) with
 masked excerpts and a SHA-256 of the payload — never the raw secret.
@@ -77,7 +104,7 @@ masked excerpts and a SHA-256 of the payload — never the raw secret.
 Honest limits: rules are regex + checksum heuristics (Luhn for cards, mod-11 Korean RRN,
 mod-97 IBAN), not an AST or taint analysis, so obfuscated secrets can slip through.
 `scan-diff` is line-oriented. Local only — no team dashboard yet. Windows untested. Not on
-PyPI yet; the wheel is hosted on the page (66 KB, installs with `pipx install <url>`).
+PyPI yet; the wheel is hosted on the page (89 KB, installs with `pipx install <url>`).
 
 There is a 60-second demo and an in-browser tester that runs the same `rules.json` with the
 same verdicts (146 cross-checked cases): https://rhrjgkrwk.github.io/agentguard/
@@ -95,12 +122,12 @@ the tools you use.
 
 Claude Code is great until it decides to "clean up" a staging DB or writes a live key into
 a config file. I wanted a guard that runs before every tool call, learns nothing about my
-code, and is one command to wire in — so I built AgentGuard (0.3.0, MIT).
+code, and is one command to wire in — so I built AgentGuard (0.4.0, MIT).
 
 **Wire it in (2 commands):**
 
 ```bash
-pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl
 agentguard init --claude
 ```
 
@@ -122,7 +149,7 @@ agentguard init --claude
 
 The engine decides in ~0.03 ms; a full CLI call is ~68 ms including Python startup.
 
-**Also in 0.2.0–0.3.0:**
+**Also in 0.2.0–0.4.0:**
 
 - `agentguard scan-diff --base main` — parses the diff, checks only the added lines
   (`--staged` / `--stdin` too), prints `file:line · rule id · masked match`, exit 2 on a
@@ -139,11 +166,22 @@ The engine decides in ~0.03 ms; a full CLI call is ~68 ms including Python start
 - Spend breaker: session/day budgets in a local ledger, exit 2 at the limit.
 - An in-browser tester that runs the same `rules.json` (64 self-test cases, 146 parity
   cases vs the Python engine, 0 mismatches).
+- **0.4.0 audit report**: `agentguard report --format html --out audit-report.html` turns
+  `~/.agentguard/audit.jsonl` into one self-contained dark-mode HTML report (KPI cards,
+  rule ranking, masked recent blocks, SpendGuard spend/budget burn) — no CDN, no JS;
+  `--format md|json`, `--since 7d|30d|YYYY-MM-DD|all`, `--scan-json` to merge the repo grade.
+- **0.4.0 policy presets**: `agentguard policy init --preset balanced|strict|ci-only|fintech-kr`
+  and `agentguard policy validate` — a `fintech-kr` profile that blocks Korean RRN, card,
+  business number, phone and bank account numbers, and a `ci-only` profile that keeps only
+  block-level secrets/fatal SQL for PR gates.
+- **0.4.0 GitHub Action**: `mode: diff|scan`, `format`, `baseline`, `fail-on`,
+  `sarif-output`, and `summary: 'true'` (default) posts a markdown grade/block card to the
+  job's Step Summary; `agentguard init --github-action` writes the workflow.
 
 Honest limits: regex + checksum heuristics (Luhn cards, Korean RRN checksum, IBAN mod-97,
 placeholder suppression), not an AST — base64-encoded or string-concatenated secrets can
-pass. `scan-diff` is line-oriented. 442 tests, 0 runtime deps, Python 3.9+, Windows untested.
-Not on PyPI yet — the 66 KB wheel is hosted on the page.
+pass. `scan-diff` is line-oriented. 494 tests, 0 runtime deps, Python 3.9+, Windows untested.
+Not on PyPI yet — the 89 KB wheel is hosted on the page.
 
 Demo (47 s, sound off) and source: https://rhrjgkrwk.github.io/agentguard/ ·
 https://github.com/rhrjgkrwk/agentguard
@@ -155,7 +193,7 @@ I'll look at adding it (extra detectors can also be added in `policy.json`).
 
 ## 3. Reddit — r/mcp
 
-**Title:** AgentGuard 0.3.0 — a stdio MCP proxy that redacts secrets/PII in tool results and blocks dangerous tool calls (zero deps, MIT)
+**Title:** AgentGuard 0.4.0 — a stdio MCP proxy that redacts secrets/PII in tool results and blocks dangerous tool calls (zero deps, MIT)
 
 **Body:**
 
@@ -184,15 +222,20 @@ Claude Code `PreToolUse` hook (`agentguard init --claude`), a CLI (`agentguard c
 exit 2 on block), a PR diff scanner (`agentguard scan-diff --base main`) plus a GitHub
 Action (`uses: rhrjgkrwk/agentguard@main`), and a whole-repository audit
 (`agentguard scan . --format sarif|md`) with Cursor MCP wrapping (`agentguard init --cursor`).
+0.4.0 adds `agentguard report` (audit/compliance report — md/JSON or one self-contained dark
+HTML file — from the local `~/.agentguard/audit.jsonl`), policy presets
+(`agentguard policy init --preset balanced|strict|ci-only|fintech-kr`, with
+`policy validate`), and GitHub Action v0.4.0 (`mode: diff|scan`, `baseline`, `fail-on`,
+`sarif-output`, and a `$GITHUB_STEP_SUMMARY` grade card).
 
-Numbers: 442 tests pass, 146 Python↔JS parity cases 0 mismatches, 0 runtime dependencies,
-Python 3.9+, 51 KB wheel, MIT. Engine decision ~0.03 ms; full CLI call ~68 ms including
+Numbers: 494 tests pass, 146 Python↔JS parity cases 0 mismatches, 0 runtime dependencies,
+Python 3.9+, 89 KB wheel, MIT. Engine decision ~0.03 ms; full CLI call ~68 ms including
 Python startup. Local only — no account, no network call, no telemetry.
 
 Honest limits: regex + checksum heuristics, not an AST; obfuscated secrets can pass;
 `scan-diff` is line-oriented; Windows untested; the proxy estimates tokens (~4 chars/token)
 when a server does not report usage. Not on PyPI yet — installed from the hosted wheel:
-`pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl`.
+`pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl`.
 
 60-second demo, browser rule tester, source:
 https://rhrjgkrwk.github.io/agentguard/ · https://github.com/rhrjgkrwk/agentguard
@@ -205,10 +248,10 @@ Feedback welcome — especially which MCP servers' result shapes you'd want a ru
 
 ```bash
 cd /workspace/projects/agentguard
-python3 -m pytest                                   # 442 passed
+python3 -m pytest                                   # 494 passed
 python3 scripts/build_site.py --check               # docs/ in sync
 python3 scripts/verify_site_engine.py               # 146 cases, 0 mismatches
 curl -sI https://rhrjgkrwk.github.io/agentguard/ | head -1
-curl -sI https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl | head -1
-gh run list -R rhrjgkrwk/agentguard --limit 3       # tests workflow on the 0.3.0 commit
+curl -sI https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl | head -1
+gh run list -R rhrjgkrwk/agentguard --limit 3       # tests workflow on the 0.4.0 commit
 ```

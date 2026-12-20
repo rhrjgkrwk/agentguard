@@ -4,9 +4,10 @@
 
 **Runtime guardrails for AI coding agents.** One zero-dependency Python CLI that stops the
 three ways an autonomous agent hurts a team: it leaks a secret, it runs a destructive
-command, or it burns a month of budget in one retry loop. v0.3.0 adds a whole-repository
-audit (`agentguard scan [PATH]`) with an A–F grade, SARIF 2.1.0 for GitHub Code Scanning,
-a markdown report, a fingerprint baseline, and one-command Cursor MCP wrapping.
+command, or it burns a month of budget in one retry loop. v0.4.0 adds an audit/compliance
+report (`agentguard report`, single-file dark HTML), four policy presets
+(`balanced`, `strict`, `ci-only`, `fintech-kr`) with `agentguard policy validate`, and a
+v0.4.0 GitHub Action that writes a grade/block card into the job Step Summary.
 
 [Source on GitHub](https://github.com/rhrjgkrwk/agentguard) ·
 [Landing page](https://rhrjgkrwk.github.io/agentguard/) ·
@@ -14,12 +15,15 @@ a markdown report, a fingerprint baseline, and one-command Cursor MCP wrapping.
 
 ```bash
 # wheel hosted on the project page (no account, no PyPI wait)
-pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl
 
 agentguard scan . --format md    # full repository audit: grade A-F + findings, paste into a PR/issue
 agentguard scan . --format sarif > agentguard.sarif   # GitHub Code Scanning (Security tab)
+agentguard report --format html --out audit-report.html   # audit/compliance report from the local ledger
+agentguard policy init --preset fintech-kr                # policy presets: balanced|strict|ci-only|fintech-kr
 agentguard init --claude         # writes ~/.agentguard/policy.json + merges the Claude Code hook
 agentguard init --cursor         # wraps every stdio server in .cursor/mcp.json with `agentguard mcp`
+agentguard init --github-action  # writes .github/workflows/agentguard.yml (mode: scan, summary: true)
 agentguard demo                  # 8 sample payloads, verdicts in your terminal
 agentguard scan-diff --base main # gate only the lines a pull request adds
 ```
@@ -43,20 +47,22 @@ written to `~/.agentguard/audit.jsonl`, the GitHub Action failing a pull request
 `scan-diff`, and the live URL. Also at
 [`docs/assets/demo.mp4`](docs/assets/demo.mp4) (1280×720, 30 fps, 47.5 s, 0.7 MB).
 
-## What's new in 0.3.0
+## What's new in 0.4.0
 
 | Feature | What it does |
 | --- | --- |
-| `agentguard scan [PATH]` | Full repository audit: walks `.` (or any path), honours `.gitignore`, skips `.git`, `node_modules`, `dist`, `build`, `__pycache__`, `.venv`, binary and >1 MB files, and scans every line with the same 57 rules. Prints an A–F grade (100-point score), severity distribution and masked findings |
-| `--format text\|json\|sarif\|md` | `sarif`: standard SARIF 2.1.0 for GitHub Code Scanning (rule metadata, `error`/`warning` levels, masked snippet, `physicalLocation` URI + `startLine`, `partialFingerprints`). `md`: paste-ready markdown audit report with grade, severity table, findings table and Pro/Team link. `json`: machine-readable summary |
-| Baseline | `--write-baseline PATH` snapshots finding fingerprints (file + rule + line-content hash); `--baseline PATH` ignores that legacy debt so only new leaks fail the run. Moving a line keeps the fingerprint; editing the line or rotating the key does not |
-| `--fail-on block\|warn\|none` | Default `block` (exit 2 on a block finding); `warn` also fails on warn; `none` reports only |
-| `agentguard init --cursor` / `--target all` | Wraps every stdio MCP server in `.cursor/mcp.json` as `agentguard mcp -- <original command> <args...>`, preserves `env` and other keys, backs the file up to `mcp.json.bak`, never wraps twice, leaves remote (url-only) servers alone, supports `--dry-run` and `--cursor-path` |
-| `scan-diff --format sarif\|md` | The PR diff scanner now emits the same SARIF/markdown reports for added lines |
-| Metadata | `server.json` (MCP Registry standard metadata draft, `io.github.rhrjgkrwk/agentguard`), richer `pyproject.toml` keywords/classifiers |
+| `agentguard report` | Reads `~/.agentguard/audit.jsonl` (or `--log PATH`) and aggregates a window (`--since 7d\|30d\|YYYY-MM-DD\|all`): total events, block/warn/allow counts, rule ids ranked by hits, newest blocked cases (masked excerpts + truncated SHA-256 payload hashes, never the raw secret) and SpendGuard token/cost totals with session/day budget burn. `--scan-json PATH` merges a repo audit grade A–F and counts. `--format text\|md\|html\|json`, `--out PATH`. A missing or empty log is a clean empty-state report with exit 0 |
+| `--format html` | One self-contained dark-mode HTML file — KPI cards, severity/rule distribution bars, masked table, SpendGuard burn meters and a Pro/Team `#pricing` CTA. Inline CSS only: no CDN, no JavaScript, opens from disk or as a CI artifact |
+| `agentguard policy` | `policy list` (4 presets + one-line descriptions), `policy show <name>` (JSON), `policy init --preset <name> [--out .agentguard.json] [--force] [--dry-run]`, `policy validate [PATH]` (JSON syntax, keys, rule ids, action/severity values, SpendGuard budgets, regexes — exit 1 with every error) |
+| Policy presets | `balanced` (recommended: secrets + destructive commands block, PII warns) · `strict` (every warn rule promoted to block, `warn_permission: deny`, $1/$5 budgets) · `ci-only` (PR gate: block-level secrets, fatal SQL, destructive shell and KR RRN/card only; warning noise + entropy off) · `fintech-kr` (every secret/SQL rule blocks; KR RRN, card, business number, phone and bank account numbers block — with a `pii.kr_bank_account` extra detector that does not misread 3-2-5 business numbers, phones or dates) |
+| `agentguard init --github-action` | Writes `.github/workflows/agentguard.yml` (`pull_request` + `push` → `uses: rhrjgkrwk/agentguard@main`, `mode: scan`, `summary: 'true'`, commented baseline/SARIF lines). `--target claude\|cursor\|github-action\|all`, `--workflow-path PATH`, `--dry-run` writes nothing, existing workflows are kept (`.bak` backup on `--force`), already-AgentGuard workflows are idempotent |
+| `init --policy --preset <name>` | Starts the committable project policy from a preset instead of the starter template |
+| `action.yml` v0.4.0 | New inputs `mode` (`diff` default \| `scan`), `scan-path` (`.`), `format` (`text\|md\|sarif\|json`), `baseline`, `fail-on` (`block\|warn\|none`), `sarif-output`, `summary` (`true` default). With `summary: true` a markdown grade/block card is appended to `$GITHUB_STEP_SUMMARY` for passing and failing runs alike. Every 0.2.0 input (`base`, `strict-warn`, `args`, `python-version`) is unchanged |
 
-0.2.0 shipped `agentguard init --claude`, `agentguard scan-diff`, the composite GitHub
-Action and the 47.5 s demo video — all still here and unchanged.
+0.3.0 shipped the whole-repository audit (`agentguard scan [PATH]`) with an A–F grade,
+SARIF 2.1.0, markdown report, fingerprint baseline and Cursor MCP wrapping — all still here
+and unchanged. 0.2.0 shipped `agentguard init --claude`, `agentguard scan-diff`, the
+composite GitHub Action and the 47.5 s demo video.
 
 ## Why
 
@@ -78,16 +84,16 @@ Every decision lands in `~/.agentguard/audit.jsonl`. No account, no network call
 pip install git+https://github.com/rhrjgkrwk/agentguard.git
 
 # from the hosted wheel (works today)
-pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl
 
 # inside a virtualenv
-pip install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl
+pip install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl
 ```
 
 Repository: [github.com/rhrjgkrwk/agentguard](https://github.com/rhrjgkrwk/agentguard) ·
 Landing page: [rhrjgkrwk.github.io/agentguard](https://rhrjgkrwk.github.io/agentguard/)
 
-Python 3.9+. No runtime dependencies (66 KB wheel). From a checkout: `pip install -e .`
+Python 3.9+. No runtime dependencies (89 KB wheel). From a checkout: `pip install -e .`
 
 `pipx install agentguard` / `pip install agentguard` from PyPI lands with the next release;
 until then use the wheel URL above so the command you copy actually exists. `server.json`
@@ -167,7 +173,7 @@ agentguard scan . --baseline .agentguard-baseline.json         # then fail only 
 ```
 
 ```
-AgentGuard 0.3.0 · repository scan
+AgentGuard 0.4.0 · repository scan
 root: . · 4 files scanned · 3 skipped (excluded-dir 2, gitignore 1) · 6 lines · 2 ms
 GRADE C (60/100) · BLOCK · 2 finding(s) (2 block, 0 warn) · exit 2
   BLOCK src/config.py:1  [secret.aws_access_key_id] critical/block  AKIA…MPLE  AWS access key ID
@@ -194,6 +200,98 @@ GRADE C (60/100) · BLOCK · 2 finding(s) (2 block, 0 warn) · exit 2
 * **Backward compatible:** a single file path without the new flags, or piped stdin, still
   runs the single-input scan with `--context`, `--redact`, `--json` and `--strict-warn`
   exactly as in 0.1/0.2. In a terminal, bare `agentguard scan` audits `.`.
+
+### GitHub Actions (`.github/workflows/agentguard.yml`)
+
+```bash
+agentguard init --github-action               # writes ./.github/workflows/agentguard.yml
+agentguard init --github-action --dry-run     # prints the template, writes nothing
+agentguard init --github-action --workflow-path ci/guard.yml
+agentguard init --target all                  # Claude Code + Cursor + GitHub Action in one go
+agentguard init --policy --preset fintech-kr  # committable project policy from a preset
+```
+
+* The template runs on `pull_request` and `push`, checks out with `fetch-depth: 0`, calls
+  `uses: rhrjgkrwk/agentguard@main` with `mode: scan` and `summary: 'true'`, and leaves
+  commented lines for `baseline: .agentguard-baseline.json` and `sarif-output: agentguard.sarif`.
+* Idempotent: a workflow that already references `rhrjgkrwk/agentguard@main` is never
+  rewritten (customised workflows stay as they are). Any other existing file at that path is
+  kept untouched with a note; `--force` backs it up to `.bak` before replacing it.
+* `--dry-run` prints the template and writes zero files.
+
+## Audit & compliance report: `agentguard report`
+
+```bash
+agentguard report                                      # terminal summary, last 30 days, exit 0
+agentguard report --since 7d                           # 7d | 30d | YYYY-MM-DD | all
+agentguard report --format md > AUDIT_REPORT.md        # paste into a PR / Slack / weekly review
+agentguard report --format html --out audit-report.html    # one self-contained dark HTML file
+agentguard report --format json | jq '.top_rules'      # machine-readable
+agentguard scan . --format json > scan.json
+agentguard report --scan-json scan.json --format md    # merge repo grade A-F + counts + masked findings
+agentguard report --log ./other-audit.jsonl --since all
+```
+
+```
+AgentGuard 0.4.0 · audit report
+log: ~/.agentguard/audit.jsonl · window: last 30d (from 2026-11-20) · generated 2026-12-20T22:10:00+09:00
+events 128 · block 9 · warn 21 · allow 98
+
+Top rules:
+     7  secret.aws_access_key_id       secret/critical/block      AWS access key ID
+     5  pii.kr_rrn                     pii/critical/block         Korean resident registration number
+
+Severity: critical 8 · high 4 · medium 9 · low 9
+
+Recent blocks (masked):
+  2026-12-20T21:42:11+09:00  hook / Bash  critical  secret.aws_access_key_id  payload sha256:1a2b3c4d…9f0e
+
+SpendGuard: 14 call(s) · $0.4210 · tokens 312,000 (in 280,000 / out 32,000) · 1 budget block(s)
+  session $0.4210/$2.0000 (21.1%) · day $0.4210/$10.0000 (4.2%)
+```
+
+* **What it aggregates:** total events (and by event / source), block / warn / allow
+  decisions, severity distribution, rule ids ranked by count (with the rule's category,
+  severity and action from `rules.json`), the newest blocked cases, and SpendGuard totals
+  (calls, cost, input/output/cache tokens, models, budget blocks and refused attempts,
+  session/day budget burn %).
+* **Masked by construction:** the ledger stores masked excerpts and a SHA-256 payload hash,
+  never the raw secret; any `excerpt` field in a log is re-redacted through the engine
+  before it can reach a report, and payload hashes are truncated (`sha256:1a2b3c4d…9f0e`).
+* **`--format html`** is one complete dark-mode document with inline CSS: KPI cards,
+  severity/rule bars, masked recent-blocks table, SpendGuard burn meters, optional repo audit
+  section and a Pro/Team `#pricing` CTA. No CDN, no JavaScript, no network calls.
+* **Empty state:** a missing log, an empty file or an empty window still produces a clean
+  report (and exit 0) in every format.
+
+## Policy presets & validation: `agentguard policy`
+
+```bash
+agentguard policy list                                 # 4 presets + one-line descriptions
+agentguard policy show fintech-kr                      # print the preset policy as JSON
+agentguard policy init --preset strict                 # writes ./.agentguard.json
+agentguard policy init --preset ci-only --out ci/guard.json --dry-run
+agentguard policy validate .agentguard.json            # exit 1 on any error
+```
+
+| Preset | What it does |
+| --- | --- |
+| `balanced` | Recommended default: secrets and destructive shell/SQL stay blocked; all 7 PII rules report a warning |
+| `strict` | Production / enterprise: all 18 shipped `warn` rules promoted to `block`, `strict_warn: true`, `warn_permission: deny`, entropy blocks at 3.5, budgets $1 session / $5 day |
+| `ci-only` | PR/CI gate: disables the 18 warning-level rules and the entropy heuristic, keeping every block-level secret, fatal SQL, destructive command and KR RRN/card rule |
+| `fintech-kr` | Korean financial regulation: every secret and SQL rule blocks; KR RRN, card, business number, phone, US SSN and IBAN block, email warns; adds a `pii.kr_bank_account` extra detector (`110-123-456789`, `123456-01-234567`, `3333-01-2345678`, `123-123456-12345` block; 3-2-5 business numbers, `010` phones and `YYYY-MM-DD` dates do not match) |
+
+Every rule id referenced by a preset is a real id from `rules.json` (plus the one declared
+`extra_detectors` entry in `fintech-kr`). `agentguard policy validate [PATH]` checks JSON
+syntax, known top-level keys, rule ids in `overrides`/`disabled`, `action`
+(`allow|warn|block`), `severity` (`low|medium|high|critical`), `mask`, SpendGuard budgets
+(`session_usd`/`daily_usd` >= 0, `0 < warn_at <= 1`), `hook.warn_permission`, entropy
+values, pricing rates, compilable allowlist/extra-detector regexes and duplicate/conflicting
+ids — and exits 1 listing every error. With no path it validates `./.agentguard.json`, then
+`~/.agentguard/policy.json`.
+
+`agentguard init --policy` still writes the original starter template; add
+`--preset <name>` to start from a preset instead.
 
 ## PR diff scanner: `agentguard scan-diff`
 
@@ -231,7 +329,7 @@ BLOCK  exit=2  added=2  files=2
 ## GitHub Action
 
 ```yaml
-# .github/workflows/agentguard.yml
+# .github/workflows/agentguard.yml  (or: agentguard init --github-action)
 name: agentguard
 on: [pull_request, push]
 permissions:
@@ -244,23 +342,34 @@ jobs:
         with:
           fetch-depth: 0
       - uses: rhrjgkrwk/agentguard@main
-        # with:
-        #   base: ${{ github.event.pull_request.base.sha }}
-        #   strict-warn: 'true'
-        #   args: '--json'
+        with:
+          mode: scan                  # or diff (default, added PR lines only)
+          scan-path: .
+          format: text                # text | md | sarif | json
+          fail-on: block              # block | warn | none
+          summary: 'true'             # markdown grade/block card -> $GITHUB_STEP_SUMMARY
+          # baseline: .agentguard-baseline.json
+          # sarif-output: agentguard.sarif
 ```
 
-`action.yml` at the repository root is a composite action:
+`action.yml` at the repository root is a composite action (v0.4.0, every 0.2.0 input kept):
 
 * installs Python (`actions/setup-python`), then installs the CLI from the action's own
   pinned commit (`pip install ${{ github.action_path }}`),
-* auto-detects the base: the PR base branch on `pull_request`, the previous commit
-  (`github.event.before`) on `push`, `HEAD~1` when available, or the initial commit
-  (`git show HEAD | agentguard scan-diff --stdin`),
-* runs `agentguard scan-diff --base <resolved>` — exit code 2 fails the job,
+* **`mode: diff` (default)** — auto-detects the base (PR base branch on `pull_request`,
+  `github.event.before` on `push`, `HEAD~1`, or the initial commit via
+  `git show HEAD | agentguard scan-diff --stdin`) and runs `agentguard scan-diff` on the
+  added lines; exit code 2 fails the job,
+* **`mode: scan`** — runs `agentguard scan <scan-path> --fail-on <fail-on>` for a
+  whole-repository grade A–F; supports `baseline` (legacy debt ignored),
+* **`summary: 'true'` (default)** — appends a markdown card (grade, block/warn counts, masked
+  findings, next steps) to `$GITHUB_STEP_SUMMARY` on passing and failing runs alike,
+* **`sarif-output: agentguard.sarif`** — also writes a SARIF 2.1.0 file for
+  `github/codeql-action/upload-sarif`,
 * exposes the `exit-code` output.
 
-Inputs: `base`, `python-version` (default 3.11), `strict-warn`, `args`.
+Inputs: `base`, `python-version` (default 3.11), `strict-warn`, `args` (0.2.0) plus `mode`,
+`scan-path`, `format`, `baseline`, `fail-on`, `sarif-output`, `summary` (0.4.0).
 A copy-ready workflow lives in [`examples/agentguard-action.yml`](examples/agentguard-action.yml).
 
 ## The three protections
@@ -395,6 +504,9 @@ Resolution order for the policy file:
 * `extra_detectors` — your own regex rules, same shape as `rules.json`
 * `pricing.models` — merged over the shipped table (which are starting points, not vendor quotes)
 * `--policy path` on any command uses a different file
+* `agentguard policy init --preset balanced|strict|ci-only|fintech-kr` writes a complete
+  policy from a built-in preset, and `agentguard policy validate [PATH]` checks a file
+  before you commit it (exit 1 with every error).
 
 ## Exit codes
 
@@ -430,9 +542,11 @@ src/agentguard/
   cost.py          pricing table + SpendGuard circuit breaker
   ledger.py        append-only audit.jsonl (0600, 8MB rotation)
   hook.py          Claude Code PreToolUse adapter
-  onboarding.py    init: Claude settings.json hook merge + Cursor mcp.json wrapping
+  onboarding.py    init: Claude settings.json hook merge + Cursor mcp.json wrapping + GitHub workflow
   diffscan.py      scan-diff: unified diff parser + added-line scanner + git driver
   reposcan.py      scan: repo walker (.gitignore), grading, SARIF 2.1.0, markdown, baseline
+  report.py        report: audit/compliance report (text, markdown, single-file dark HTML, JSON)
+  presets.py       policy presets (balanced, strict, ci-only, fintech-kr) + validation
   mcp_proxy.py     JSON-RPC stdio proxy with redaction and budget
   cli.py           command line surface
   data/rules.json  the rules (single source of truth)
@@ -441,7 +555,7 @@ server.json        MCP Registry metadata draft (io.github.rhrjgkrwk/agentguard)
 docs/              GitHub Pages landing page + demo video + interactive rule tester
 examples/          ready-to-paste configs (action, Cursor mcp.json, policies, hook payload)
 scripts/           build_site.py, verify_site_engine.py, make_demo_video.py
-tests/             442 tests (pytest)
+tests/             494 tests (pytest)
 ```
 
 ## Limitations (honest list)
@@ -452,7 +566,7 @@ tests/             442 tests (pytest)
   than a PEM header) or a multi-line `DELETE … FROM` is not always caught as one statement.
   `scan` reads every text file up to 1 MB — binaries and huge generated files are skipped.
 * Local only. There is no team dashboard, central policy push, or SSO yet — that is the paid
-  layer being built.
+  layer being built. `agentguard report` aggregates this machine's `audit.jsonl` (or `--log`).
 * Token counts come from provider `usage` fields where present; the MCP proxy estimates
   (~4 chars/token) because MCP servers rarely report usage.
 * Pricing defaults drift. Override `pricing.models` with your contract rates.

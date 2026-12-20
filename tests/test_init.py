@@ -341,3 +341,127 @@ def test_cursor_detects_already_wrapped_variants(tmp_path, monkeypatch, capsys):
     assert "already guarded" in out
     assert json.loads(mcp.read_text(encoding="utf-8")) == original
     assert not mcp.with_suffix(".json.bak").exists()
+
+
+# ---------------------------------------------------------------------------
+# GitHub Actions workflow (agentguard init --github-action / --target github-action)
+def test_github_action_writes_workflow_with_scan_and_summary(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = run(["init", "--github-action"], capsys)
+    assert code == 0
+    workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
+    assert workflow.exists()
+    text = workflow.read_text(encoding="utf-8")
+    assert "uses: rhrjgkrwk/agentguard@main" in text
+    assert "pull_request:" in text and "push:" in text
+    assert "mode: scan" in text
+    assert "summary: 'true'" in text
+    assert "baseline: .agentguard-baseline.json" in text
+    assert "fetch-depth: 0" in text
+    assert "workflow created" in out
+    assert "mode: scan" in out
+    assert not workflow.with_suffix(".yml.bak").exists()
+    # nothing else is touched
+    assert not (tmp_path / ".cursor").exists()
+    assert not (tmp_path / ".agentguard.json").exists()
+
+
+def test_github_action_is_idempotent_and_keeps_customised_workflow(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    run(["init", "--github-action"], capsys)
+    workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
+    snapshot = workflow.read_text(encoding="utf-8")
+
+    code, out, _ = run(["init", "--github-action"], capsys)
+    assert code == 0
+    assert "already present" in out
+    assert workflow.read_text(encoding="utf-8") == snapshot
+
+    custom = snapshot + "# my custom step\n"
+    workflow.write_text(custom, encoding="utf-8")
+    code, out, _ = run(["init", "--github-action"], capsys)
+    assert code == 0
+    assert "left untouched" in out or "already present" in out
+    assert workflow.read_text(encoding="utf-8") == custom
+
+
+def test_github_action_dry_run_writes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = run(["init", "--github-action", "--dry-run"], capsys)
+    assert code == 0
+    assert "dry run" in out.lower()
+    assert "would create" in out
+    assert "rhrjgkrwk/agentguard@main" in out
+    assert "summary: 'true'" in out
+    assert not (tmp_path / ".github").exists()
+
+
+def test_github_action_keeps_foreign_workflow_and_force_backs_up(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
+    workflow.parent.mkdir(parents=True)
+    original = "name: ci\n# my own workflow\n"
+    workflow.write_text(original, encoding="utf-8")
+
+    code, out, _ = run(["init", "--github-action"], capsys)
+    assert code == 0
+    assert "kept" in out
+    assert workflow.read_text(encoding="utf-8") == original
+    assert not workflow.with_suffix(".yml.bak").exists()
+
+    code, out, _ = run(["init", "--github-action", "--force"], capsys)
+    assert code == 0
+    assert "overwritten" in out
+    backup = workflow.with_suffix(".yml.bak")
+    assert backup.exists()
+    assert backup.read_text(encoding="utf-8") == original
+    assert "uses: rhrjgkrwk/agentguard@main" in workflow.read_text(encoding="utf-8")
+
+
+def test_workflow_path_flag_implies_github_action(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    custom = tmp_path / "ci" / "guard.yml"
+    code, out, _ = run(["init", "--workflow-path", str(custom)], capsys)
+    assert code == 0
+    assert custom.exists()
+    assert "uses: rhrjgkrwk/agentguard@main" in custom.read_text(encoding="utf-8")
+    assert not (tmp_path / ".github").exists()
+
+
+def test_target_github_action_only_does_not_touch_claude_or_cursor(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    claude_dir = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    code, out, _ = run(["init", "--target", "github-action"], capsys)
+    assert code == 0
+    assert (tmp_path / ".github" / "workflows" / "agentguard.yml").exists()
+    assert not claude_dir.exists()
+    assert not (tmp_path / ".cursor").exists()
+
+
+def test_target_all_includes_github_action(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    claude_dir = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    mcp.write_text(json.dumps({"mcpServers": {"s": {"command": "node", "args": ["srv.js"]}}}), encoding="utf-8")
+
+    code, out, _ = run(["init", "--target", "all"], capsys)
+    assert code == 0
+    assert "agentguard hook claude" in json.dumps(json.loads((claude_dir / "settings.json").read_text(encoding="utf-8")))
+    assert json.loads(mcp.read_text(encoding="utf-8"))["mcpServers"]["s"]["command"] == "agentguard"
+    workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
+    assert workflow.exists()
+    assert "summary: 'true'" in workflow.read_text(encoding="utf-8")
+
+
+def test_init_policy_with_preset_writes_preset_policy(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = run(["init", "--policy", "--preset", "fintech-kr"], capsys)
+    assert code == 0
+    assert "preset: fintech-kr" in out
+    data = json.loads((tmp_path / ".agentguard.json").read_text(encoding="utf-8"))
+    assert "pii.kr_bank_account" in [raw["id"] for raw in data["extra_detectors"]]
+    assert data["overrides"]["pii.kr_rrn"]["action"] == "block"
+

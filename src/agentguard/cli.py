@@ -27,10 +27,28 @@ from .onboarding import (
     claude_hook_snippet,
     default_claude_settings_path,
     default_cursor_mcp_path,
+    default_workflow_path,
+    github_workflow_template,
     merge_claude_hook,
     merge_cursor_mcp,
+    write_github_workflow,
 )
 from .policy import Policy, template_policy
+from .presets import (
+    find_default_policy,
+    get_preset,
+    list_presets,
+    preset_json,
+    preset_policy,
+    validate_policy_file,
+)
+from .report import (
+    DEFAULT_SINCE,
+    generate as generate_report,
+    load_scan_json,
+    parse_since,
+    render_report,
+)
 from .reposcan import (
     RepoScanResult,
     load_baseline,
@@ -435,28 +453,40 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    """One-command onboarding: starter policy, optional project policy, Claude Code hook, Cursor MCP config."""
+    """One-command onboarding: starter policy, project policy, Claude Code hook, Cursor MCP config, GitHub Action."""
     dry_run = bool(getattr(args, "dry_run", False))
     explicit_settings = getattr(args, "settings_path", None) or getattr(args, "claude_settings", None)
     explicit_cursor = getattr(args, "cursor_path", None)
+    explicit_workflow = getattr(args, "workflow_path", None)
 
     targets = set()
     target_arg = getattr(args, "target", None)
     if target_arg:
-        targets.update(("claude", "cursor") if target_arg == "all" else (target_arg,))
+        targets.update(("claude", "cursor", "github-action") if target_arg == "all" else (target_arg,))
     if getattr(args, "claude", False) or explicit_settings:
         targets.add("claude")
     if getattr(args, "cursor", False) or explicit_cursor:
         targets.add("cursor")
+    if getattr(args, "github_action", False) or explicit_workflow:
+        targets.add("github-action")
 
     claude_requested = "claude" in targets
     cursor_requested = "cursor" in targets
+    workflow_requested = "github-action" in targets
     settings_path: Optional[Path] = None
     if claude_requested:
         settings_path = Path(explicit_settings).expanduser() if explicit_settings else default_claude_settings_path()
     cursor_path: Optional[Path] = None
     if cursor_requested:
         cursor_path = Path(explicit_cursor).expanduser() if explicit_cursor else default_cursor_mcp_path()
+    workflow_path: Optional[Path] = None
+    if workflow_requested:
+        workflow_path = Path(explicit_workflow).expanduser() if explicit_workflow else default_workflow_path()
+
+    preset_name = getattr(args, "preset", None)
+    project_policy_data: Optional[Dict[str, Any]] = None
+    if preset_name:
+        project_policy_data = preset_policy(preset_name)
 
     explicit_policy_path = Path(args.policy) if args.policy else None
     policy = Policy.load(explicit_policy_path)
@@ -483,19 +513,19 @@ def cmd_init(args: argparse.Namespace) -> int:
     # 2) project policy (./.agentguard.json) -----------------------------
     if getattr(args, "init_policy", False):
         project_target = Path.cwd() / PROJECT_POLICY_NAME
+        data = project_policy_data if project_policy_data is not None else template_policy()
+        preset_note = f" (preset: {preset_name})" if preset_name else ""
         if project_target.exists() and not args.force:
             lines.append(f"  [keep]  project policy already exists: {project_target} (use --force to overwrite)")
         elif dry_run:
-            lines.append(f"  [{tag}]    project policy: would write {project_target}")
+            lines.append(f"  [{tag}]    project policy: would write {project_target}{preset_note}")
         else:
-            project_target.write_text(
-                json.dumps(template_policy(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-            )
+            project_target.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             try:
                 project_target.chmod(0o600)
             except OSError:  # pragma: no cover
                 pass
-            lines.append(f"  [{tag}]    project policy written: {project_target}")
+            lines.append(f"  [{tag}]    project policy written: {project_target}{preset_note}")
 
     # 3) Claude Code PreToolUse hook -------------------------------------
     if settings_path is not None:
@@ -561,6 +591,35 @@ def cmd_init(args: argparse.Namespace) -> int:
                 "agentguard mcp -- <command> <args...> (env and other keys kept)"
             )
 
+    # 5) GitHub Actions workflow (.github/workflows/agentguard.yml) ------
+    if workflow_path is not None:
+        w_report = write_github_workflow(workflow_path, dry_run=dry_run, force=bool(args.force))
+        for note in w_report.notes:
+            lines.append(f"  [note]  {note}")
+        if w_report.action == "unchanged":
+            lines.append(f"  [keep]  GitHub Actions workflow already present: {w_report.path}")
+        elif w_report.action == "kept":
+            lines.append(
+                f"  [keep]  GitHub Actions workflow kept as is: {w_report.path} "
+                "(use --force to replace; the original is backed up to .bak)"
+            )
+        elif w_report.action in ("created", "overwritten"):
+            backup_note = f" · backup: {w_report.backup}" if w_report.backup else ""
+            lines.append(
+                f"  [ok]    GitHub Actions workflow {w_report.action}: {w_report.path} "
+                f"(uses: rhrjgkrwk/agentguard@main · mode: scan · summary: true{backup_note})"
+            )
+        else:
+            verb = "create" if w_report.action == "would-create" else "replace"
+            backup_note = f" · backup → {w_report.backup}" if w_report.backup else ""
+            lines.append(
+                f"  [plan]    would {verb} {w_report.path}: pull_request + push → "
+                f"uses: rhrjgkrwk/agentguard@main (mode: scan · summary: true{backup_note})"
+            )
+            lines.append("\n  .github/workflows/agentguard.yml:")
+            for snippet_line in github_workflow_template().splitlines():
+                lines.append("    " + snippet_line)
+
     if dry_run:
         lines.append("\nNothing was written. Re-run without --dry-run to apply.")
     lines.append(
@@ -570,6 +629,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         "  3. agentguard demo                      # 8 sample payloads\n"
         "  4. agentguard hook claude < examples/pre-tool-use-block.json   # exit 2\n"
         "  5. agentguard mcp --model claude-sonnet-4-5 -- npx -y <server-package>\n"
+        "  6. agentguard report --format html --out audit-report.html   # audit/compliance report\n"
+        "  7. agentguard policy list               # presets: balanced | strict | ci-only | fintech-kr\n"
     )
     _emit("\n".join(lines))
     return EXIT_OK
@@ -773,6 +834,105 @@ def cmd_audit(args: argparse.Namespace) -> int:
     return EXIT_ERROR
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    policy = build_policy(args.policy)
+    log_path = Path(args.log).expanduser() if args.log else policy.ledger_path()
+    since = getattr(args, "since", None) or DEFAULT_SINCE
+    parse_since(since)  # validate early -> ValueError -> exit 1
+    scan_json = Path(args.scan_json).expanduser() if getattr(args, "scan_json", None) else None
+    report = generate_report(log_path=log_path, since=since, scan_json=scan_json, policy=policy)
+    fmt = getattr(args, "format", None) or "text"
+    output = render_report(report, fmt)
+    out_arg = getattr(args, "out", None)
+    if out_arg:
+        out_path = Path(out_arg).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(output if output.endswith("\n") else output + "\n", encoding="utf-8")
+        sys.stderr.write(
+            f"agentguard report: wrote {fmt} report to {out_path} "
+            f"({report['events']['total']} event(s))\n"
+        )
+    else:
+        _emit(output)
+    return EXIT_OK
+
+
+def cmd_policy(args: argparse.Namespace) -> int:
+    sub = getattr(args, "policy_command", None)
+    if sub == "list":
+        presets = list_presets()
+        if getattr(args, "json", False):
+            _emit(json.dumps(presets, ensure_ascii=False, indent=2))
+            return EXIT_OK
+        for item in presets:
+            _emit(f"{item['name']:<12} {item['description']}")
+        _emit(f"\n{len(presets)} presets · agentguard policy show <name> · agentguard policy init --preset <name>")
+        return EXIT_OK
+    if sub == "show":
+        _emit(preset_json(args.name).rstrip("\n"))
+        return EXIT_OK
+    if sub == "init":
+        preset = getattr(args, "preset", None) or "balanced"
+        data = preset_policy(preset)
+        out_path = Path(getattr(args, "out", None) or ".agentguard.json").expanduser()
+        dry_run = bool(getattr(args, "dry_run", False))
+        force = bool(getattr(args, "force", False))
+        if out_path.exists() and not force:
+            _emit(
+                f"[keep]  policy already exists: {out_path} "
+                "(use --force to overwrite; the original is backed up to .bak)"
+            )
+            return EXIT_OK
+        if dry_run:
+            verb = "overwrite" if out_path.exists() else "create"
+            _emit(
+                "agentguard policy init · dry run (no files will be written)\n"
+                f"  [plan]    would {verb} {out_path} from preset '{preset}'"
+            )
+            _emit(json.dumps(data, indent=2, ensure_ascii=False))
+            return EXIT_OK
+        backup: Optional[Path] = None
+        if out_path.exists():
+            backup = out_path.with_suffix(out_path.suffix + ".bak")
+            backup.write_text(out_path.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        try:
+            out_path.chmod(0o600)
+        except OSError:  # pragma: no cover
+            pass
+        backup_note = f" · backup: {backup}" if backup else ""
+        _emit(f"[ok]    policy written: {out_path} (preset: {preset}{backup_note})")
+        return EXIT_OK
+    if sub == "validate":
+        target_arg = getattr(args, "path", None)
+        if target_arg:
+            target = Path(target_arg).expanduser()
+        else:
+            target = find_default_policy()
+            if target is None:
+                sys.stderr.write(
+                    "agentguard policy validate: no policy file found "
+                    "(looked for ./.agentguard.json and ~/.agentguard/policy.json)\n"
+                )
+                return EXIT_ERROR
+        errors, data = validate_policy_file(target)
+        if errors:
+            sys.stderr.write(f"agentguard policy validate: {len(errors)} error(s) in {target}\n")
+            for error in errors:
+                sys.stderr.write(f"  - {error}\n")
+            return EXIT_ERROR
+        payload = data or {}
+        _emit(
+            f"ok: {target} is a valid AgentGuard policy "
+            f"({len(payload.get('overrides') or {})} override(s), {len(payload.get('disabled') or [])} disabled, "
+            f"{len(payload.get('extra_detectors') or [])} extra detector(s))"
+        )
+        return EXIT_OK
+    _emit("usage: agentguard policy {list|show|init|validate}")
+    return EXIT_ERROR
+
+
 # ---------------------------------------------------------------------------
 # parser
 # ---------------------------------------------------------------------------
@@ -885,14 +1045,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument(
         "--target",
-        choices=["claude", "cursor", "all"],
-        help="configure targets in one go (claude, cursor, or all)",
+        choices=["claude", "cursor", "github-action", "all"],
+        help="configure targets in one go (claude, cursor, github-action, or all)",
+    )
+    init.add_argument(
+        "--github-action",
+        action="store_true",
+        help="write .github/workflows/agentguard.yml (uses: rhrjgkrwk/agentguard@main, mode: scan, summary: true)",
+    )
+    init.add_argument(
+        "--workflow-path",
+        help="GitHub Actions workflow to write (implies --github-action; default: ./.github/workflows/agentguard.yml)",
     )
     init.add_argument(
         "--policy",
         dest="init_policy",
         action="store_true",
         help="also write a starter .agentguard.json project policy in the current directory",
+    )
+    init.add_argument(
+        "--preset",
+        metavar="NAME",
+        help="with --policy: start the project policy from a built-in preset (balanced, strict, ci-only, fintech-kr)",
     )
     init.add_argument("--dry-run", action="store_true", help="print what would change without writing anything")
     init.add_argument("--force", action="store_true", help="overwrite an existing policy file")
@@ -935,6 +1109,50 @@ def build_parser() -> argparse.ArgumentParser:
     tail.add_argument("-n", "--count", type=int, default=20)
     tail.set_defaults(func=cmd_audit)
     audit_sub.add_parser("stats").set_defaults(func=cmd_audit)
+
+    report = sub.add_parser(
+        "report", help="audit & compliance report from ~/.agentguard/audit.jsonl (text, md, html, json)"
+    )
+    report.add_argument("--log", metavar="PATH", help="audit JSONL log (default: ~/.agentguard/audit.jsonl)")
+    report.add_argument(
+        "--since",
+        default=DEFAULT_SINCE,
+        metavar="7d|30d|YYYY-MM-DD|all",
+        help="window of events to include (default: 30d)",
+    )
+    report.add_argument(
+        "--scan-json",
+        dest="scan_json",
+        metavar="PATH",
+        help="merge a repository audit from `agentguard scan . --format json` (grade A-F, counts, findings)",
+    )
+    report.add_argument(
+        "--format",
+        dest="format",
+        choices=["text", "md", "html", "json"],
+        default="text",
+        help="report format: terminal text, markdown, self-contained dark HTML, or JSON",
+    )
+    report.add_argument("--out", metavar="PATH", help="write the report to PATH instead of stdout")
+    report.set_defaults(func=cmd_report)
+
+    policy_parser = sub.add_parser("policy", help="policy presets (balanced, strict, ci-only, fintech-kr) and validation")
+    policy_sub = policy_parser.add_subparsers(dest="policy_command", required=True)
+    policy_list = policy_sub.add_parser("list", help="list the built-in policy presets")
+    policy_list.add_argument("--json", action="store_true")
+    policy_list.set_defaults(func=cmd_policy)
+    policy_show = policy_sub.add_parser("show", help="print a preset policy as JSON")
+    policy_show.add_argument("name")
+    policy_show.set_defaults(func=cmd_policy)
+    policy_init = policy_sub.add_parser("init", help="write a preset policy to .agentguard.json")
+    policy_init.add_argument("--preset", default="balanced", metavar="NAME")
+    policy_init.add_argument("--out", default=".agentguard.json", metavar="PATH")
+    policy_init.add_argument("--force", action="store_true", help="overwrite an existing policy (keeps a .bak backup)")
+    policy_init.add_argument("--dry-run", action="store_true", help="print the policy that would be written, write nothing")
+    policy_init.set_defaults(func=cmd_policy)
+    policy_validate = policy_sub.add_parser("validate", help="validate a policy file (exit 1 on errors)")
+    policy_validate.add_argument("path", nargs="?", default=None, help="policy file (default: ./.agentguard.json, else ~/.agentguard/policy.json)")
+    policy_validate.set_defaults(func=cmd_policy)
 
     return parser
 

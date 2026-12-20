@@ -59,7 +59,7 @@ def test_page_has_the_required_product_sections():
         "interactive tester": 'id="demo"',
         "rulebook": 'id="rule-rows"',
         "install guide (github)": "git+https://github.com/rhrjgkrwk/agentguard.git",
-        "install guide (wheel)": "https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.3.0-py3-none-any.whl",
+        "install guide (wheel)": "https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl",
         "one-command onboarding": "agentguard init --claude",
         "cursor onboarding": "agentguard init --cursor",
         "cursor mcp config": ".cursor/mcp.json",
@@ -69,6 +69,25 @@ def test_page_has_the_required_product_sections():
         "repo audit sarif": "agentguard scan . --format sarif",
         "repo audit baseline": "--write-baseline",
         "repo audit fail-on": "--fail-on block|warn|none",
+        "audit report section": 'id="report"',
+        "audit report command": "agentguard report --format html --out audit-report.html",
+        "audit report scan-json": "--scan-json",
+        "audit report since": "--since 7d|30d|YYYY-MM-DD|all",
+        "audit report html cta": "#pricing",
+        "step summary card": "$GITHUB_STEP_SUMMARY",
+        "policy presets section": 'id="presets"',
+        "policy list command": "agentguard policy",
+        "policy preset init": "agentguard policy init --preset",
+        "policy validate": "agentguard policy validate",
+        "preset balanced": "balanced · recommended",
+        "preset strict": "strict · enterprise",
+        "preset ci-only": "ci-only · PR gate",
+        "preset fintech-kr": "fintech-kr · 금융·한국 규제",
+        "fintech kr bank account": "pii.kr_bank_account",
+        "github action init": "agentguard init --github-action",
+        "github action scan mode": "mode: scan",
+        "github action summary input": "summary: 'true'",
+        "changelog 0.4.0": "0.4.0 · 2026-12-20",
         "changelog 0.3.0": "0.3.0 · 2026-12-19",
         "demo video": '<video controls',
         "demo video source": "assets/demo.mp4",
@@ -98,11 +117,20 @@ def test_demo_video_and_poster_are_published():
 
 def test_readme_links_wheel_video_and_action():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "agentguard-0.3.0-py3-none-any.whl" in readme
+    assert "agentguard-0.4.0-py3-none-any.whl" in readme
     assert "<video controls" in readme
     assert "uses: rhrjgkrwk/agentguard@main" in readme
     assert "agentguard init --claude" in readme
     assert "agentguard init --cursor" in readme
+    assert "agentguard init --github-action" in readme
+    assert "agentguard report" in readme
+    assert "--format html" in readme
+    assert "--scan-json" in readme
+    assert "agentguard policy" in readme
+    assert "fintech-kr" in readme
+    assert "pii.kr_bank_account" in readme
+    assert "GITHUB_STEP_SUMMARY" in readme
+    assert "mode: scan" in readme
     assert "agentguard scan-diff" in readme
     assert "agentguard scan . --format sarif" in readme
     assert "agentguard scan . --format md" in readme
@@ -112,13 +140,14 @@ def test_readme_links_wheel_video_and_action():
 
 
 def test_wheel_is_published_and_linked():
-    wheel = DOCS / "downloads" / "agentguard-0.3.0-py3-none-any.whl"
+    wheel = DOCS / "downloads" / "agentguard-0.4.0-py3-none-any.whl"
     assert wheel.exists(), "build it with: python -m pip wheel . -w dist --no-deps && cp dist/*.whl docs/downloads/"
     html = (DOCS / "index.html").read_text(encoding="utf-8")
     assert wheel.name in html
     assert "pipx install" in html
     assert "https://rhrjgkrwk.github.io/agentguard/downloads/" in html
     assert "https://github.com/rhrjgkrwk/agentguard" in html
+    assert not (DOCS / "downloads" / "agentguard-0.3.0-py3-none-any.whl").exists()
     assert not (DOCS / "downloads" / "agentguard-0.2.0-py3-none-any.whl").exists()
     assert not (DOCS / "downloads" / "agentguard-0.1.0-py3-none-any.whl").exists()
 

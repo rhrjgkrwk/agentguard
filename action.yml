@@ -1,8 +1,9 @@
-name: 'AgentGuard diff scan'
+name: 'AgentGuard guardrails'
 description: >-
-  Block secrets, PII and destructive shell/SQL that a pull request or push adds.
-  Installs the agentguard CLI from this action's own commit and runs
-  `agentguard scan-diff` on the added lines; exit code 2 fails the job.
+  Block secrets, PII and destructive shell/SQL from AI-agent changes, and audit a whole
+  repository with an A-F grade. mode: diff (default) gates only the lines a pull request
+  or push adds with `agentguard scan-diff`; mode: scan runs `agentguard scan`. Exit code 2
+  fails the job, and a markdown grade/block card is written to $GITHUB_STEP_SUMMARY.
 author: 'AgentGuard'
 branding:
   icon: 'shield'
@@ -12,8 +13,8 @@ inputs:
   base:
     description: >-
       Git ref to diff against (`git diff <base>...HEAD`). Leave empty to auto-detect:
-      the PR base branch on pull_request events, the previous commit on push, or
-      the initial commit when there is no parent.
+      the PR base branch on pull_request events, the previous commit on push, or the
+      initial commit when there is no parent. (mode: diff)
     required: false
     default: ''
   python-version:
@@ -21,17 +22,57 @@ inputs:
     required: false
     default: '3.11'
   strict-warn:
-    description: 'Treat warn-level findings as failures too (exit 2).'
+    description: 'Treat warn-level findings as failures too (exit 2). (mode: diff)'
     required: false
     default: 'false'
   args:
-    description: 'Extra arguments appended to `agentguard scan-diff` (e.g. --json).'
+    description: 'Extra arguments appended to the agentguard command (e.g. --json).'
     required: false
     default: ''
+  mode:
+    description: >-
+      `diff` (default) scans only the lines a pull request or push adds with
+      `agentguard scan-diff`. `scan` audits the whole repository with `agentguard scan`
+      and prints a grade A-F.
+    required: false
+    default: 'diff'
+  scan-path:
+    description: 'Path to audit when mode is scan.'
+    required: false
+    default: '.'
+  format:
+    description: 'Report format printed to the job log: text | md | sarif | json.'
+    required: false
+    default: 'text'
+  baseline:
+    description: >-
+      mode: scan — baseline file of legacy fingerprints to ignore
+      (e.g. .agentguard-baseline.json, written once with
+      `agentguard scan . --write-baseline .agentguard-baseline.json`).
+    required: false
+    default: ''
+  fail-on:
+    description: >-
+      Which finding level fails the job: block (default) | warn | none. In scan mode this
+      is passed to `--fail-on`; in diff mode warn maps to `--strict-warn` and none never fails.
+    required: false
+    default: 'block'
+  sarif-output:
+    description: >-
+      If set, also write a SARIF 2.1.0 report to this path (e.g. agentguard.sarif) for
+      github/codeql-action/upload-sarif.
+    required: false
+    default: ''
+  summary:
+    description: >-
+      When true (default), write an AgentGuard markdown card (grade A-F, block/warn counts,
+      masked findings) to $GITHUB_STEP_SUMMARY — visible for passing and failing runs alike.
+    required: false
+    default: 'true'
 
 outputs:
   exit-code:
-    description: 'agentguard scan-diff exit code (0 allowed, 2 blocked).'
+    description: 'agentguard exit code (0 allowed, 2 blocked, 1 usage error).'
     value: ${{ steps.scan.outputs.exit-code }}
 
 runs:
@@ -74,33 +115,118 @@ runs:
         fi
         echo "base=${BASE}" >> "$GITHUB_OUTPUT"
 
-    - name: Scan added lines for secrets, PII and destructive SQL/shell
+    - name: Scan for secrets, PII and destructive SQL/shell
       id: scan
       shell: bash
       env:
         BASE: ${{ steps.base.outputs.base }}
         STRICT_WARN: ${{ inputs.strict-warn }}
         EXTRA_ARGS: ${{ inputs.args }}
+        MODE: ${{ inputs.mode }}
+        SCAN_PATH: ${{ inputs.scan-path }}
+        FORMAT: ${{ inputs.format }}
+        BASELINE: ${{ inputs.baseline }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        SUMMARY: ${{ inputs.summary }}
       run: |
         set +e
-        ARGS=()
-        if [ -n "$BASE" ]; then
-          ARGS+=(--base "$BASE")
-        elif git rev-parse --verify -q HEAD~1 >/dev/null; then
-          ARGS+=(--base HEAD~1)
-        fi
-        if [ "$STRICT_WARN" = "true" ]; then
-          ARGS+=(--strict-warn)
-        fi
-        if [ -n "$BASE" ] || git rev-parse --verify -q HEAD~1 >/dev/null; then
+        MODE="${MODE:-diff}"
+        FORMAT="${FORMAT:-text}"
+        FAIL_ON="${FAIL_ON:-block}"
+        SUMMARY="${SUMMARY:-true}"
+        OUT_FILE="$(mktemp)"
+        SUMMARY_FILE="$(mktemp)"
+        SARIF_FILE="$(mktemp)"
+        code=1
+
+        if [ "$MODE" = "scan" ]; then
+          # Whole-repository audit (grade A-F); exit code honours --fail-on.
+          ARGS=(scan "$SCAN_PATH" --format "$FORMAT" --fail-on "$FAIL_ON")
+          if [ -n "$BASELINE" ]; then
+            ARGS+=(--baseline "$BASELINE")
+          fi
           # shellcheck disable=SC2086
-          agentguard scan-diff "${ARGS[@]}" $EXTRA_ARGS
+          agentguard "${ARGS[@]}" $EXTRA_ARGS > "$OUT_FILE" 2>&1
           code=$?
+          if [ "$SUMMARY" = "true" ]; then
+            S_ARGS=(scan "$SCAN_PATH" --format md --fail-on block)
+            if [ -n "$BASELINE" ]; then
+              S_ARGS+=(--baseline "$BASELINE")
+            fi
+            agentguard "${S_ARGS[@]}" > "$SUMMARY_FILE" 2>/dev/null || true
+          fi
+          if [ -n "$SARIF_OUTPUT" ]; then
+            R_ARGS=(scan "$SCAN_PATH" --format sarif --fail-on block)
+            if [ -n "$BASELINE" ]; then
+              R_ARGS+=(--baseline "$BASELINE")
+            fi
+            agentguard "${R_ARGS[@]}" > "$SARIF_FILE" 2>/dev/null || true
+          fi
         else
-          # Initial commit: there is no parent, so scan the commit itself as a diff.
-          # shellcheck disable=SC2086
-          git show --format= --no-color --no-ext-diff --unified=0 HEAD | agentguard scan-diff --stdin $EXTRA_ARGS
-          code=$?
+          DK_ARGS=()
+          if [ -n "$BASE" ]; then
+            DK_ARGS+=(--base "$BASE")
+          elif git rev-parse --verify -q HEAD~1 >/dev/null; then
+            DK_ARGS+=(--base HEAD~1)
+          fi
+          if [ "$STRICT_WARN" = "true" ] || [ "$FAIL_ON" = "warn" ]; then
+            DK_ARGS+=(--strict-warn)
+          fi
+          if [ -n "$BASE" ] || git rev-parse --verify -q HEAD~1 >/dev/null; then
+            # shellcheck disable=SC2086
+            agentguard scan-diff "${DK_ARGS[@]}" --format "$FORMAT" $EXTRA_ARGS > "$OUT_FILE" 2>&1
+            code=$?
+            if [ "$SUMMARY" = "true" ]; then
+              if [ "$FORMAT" = "md" ]; then
+                cp "$OUT_FILE" "$SUMMARY_FILE"
+              else
+                agentguard scan-diff "${DK_ARGS[@]}" --format md > "$SUMMARY_FILE" 2>/dev/null || true
+              fi
+            fi
+            if [ -n "$SARIF_OUTPUT" ]; then
+              agentguard scan-diff "${DK_ARGS[@]}" --format sarif > "$SARIF_FILE" 2>/dev/null || true
+            fi
+          else
+            # Initial commit: there is no parent, so scan the commit itself as a diff.
+            # shellcheck disable=SC2086
+            git show --format= --no-color --no-ext-diff --unified=0 HEAD | agentguard scan-diff --stdin --format "$FORMAT" $EXTRA_ARGS > "$OUT_FILE" 2>&1
+            code=$?
+            if [ "$SUMMARY" = "true" ]; then
+              if [ "$FORMAT" = "md" ]; then
+                cp "$OUT_FILE" "$SUMMARY_FILE"
+              else
+                git show --format= --no-color --no-ext-diff --unified=0 HEAD | agentguard scan-diff --stdin --format md > "$SUMMARY_FILE" 2>/dev/null || true
+              fi
+            fi
+            if [ -n "$SARIF_OUTPUT" ]; then
+              git show --format= --no-color --no-ext-diff --unified=0 HEAD | agentguard scan-diff --stdin --format sarif > "$SARIF_FILE" 2>/dev/null || true
+            fi
+          fi
+          if [ "$FAIL_ON" = "none" ]; then
+            code=0
+          fi
         fi
+
+        echo "::group::AgentGuard output (mode: ${MODE})"
+        cat "$OUT_FILE"
+        echo "::endgroup::"
+
+        if [ -n "$SARIF_OUTPUT" ] && [ -s "$SARIF_FILE" ]; then
+          mkdir -p "$(dirname "$SARIF_OUTPUT")"
+          cp "$SARIF_FILE" "$SARIF_OUTPUT"
+          echo "AgentGuard: SARIF 2.1.0 written to ${SARIF_OUTPUT}"
+        fi
+
+        if [ "$SUMMARY" = "true" ] && [ -s "$SUMMARY_FILE" ]; then
+          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            {
+              echo "<!-- agentguard:step-summary -->"
+              cat "$SUMMARY_FILE"
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
+
         echo "exit-code=${code}" >> "$GITHUB_OUTPUT"
         exit "$code"
