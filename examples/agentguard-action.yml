@@ -3,6 +3,7 @@
 # Every pull request and push is checked; a secret, PII or destructive SQL/shell line
 # added by the diff fails the job with exit code 2, and with summary: 'true' the grade /
 # block card is written to the job Step Summary. Set mode: scan to audit the whole repo.
+# The action is pinned to the release tag v0.5.0; use @main to track the latest commit.
 name: agentguard
 
 on:
@@ -22,7 +23,7 @@ jobs:
           fetch-depth: 0   # full history so the PR diff is computed against the merge-base
 
       - name: AgentGuard audit
-        uses: rhrjgkrwk/agentguard@main
+        uses: rhrjgkrwk/agentguard@v0.5.0
         with:
           mode: scan            # diff (default, added PR lines only) | scan (whole repo, grade A-F)
           scan-path: .
@@ -35,3 +36,13 @@ jobs:
           # base: ${{ github.event.pull_request.base.sha }}
           # strict-warn: 'true'
           # args: '--json'
+
+      - name: Validate .agentguard.json policy
+        # runs automatically when the repository carries a committed policy file
+        shell: bash
+        run: |
+          if [ -f .agentguard.json ]; then
+            agentguard policy validate .agentguard.json
+          else
+            echo "no .agentguard.json — skipping policy validation"
+          fi

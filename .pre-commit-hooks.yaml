@@ -1,0 +1,25 @@
+# pre-commit hook definitions for https://github.com/rhrjgkrwk/agentguard
+# Use them from .pre-commit-config.yaml (or run: agentguard init --pre-commit):
+#
+#   repos:
+#     - repo: https://github.com/rhrjgkrwk/agentguard
+#       rev: v0.5.0
+#       hooks:
+#         - id: agentguard-staged
+#         - id: agentguard-policy
+- id: agentguard-staged
+  name: AgentGuard — scan staged changes
+  description: Block secrets, PII and destructive shell/SQL in the lines a commit adds (exit 2 blocks the commit).
+  entry: agentguard scan-diff --staged
+  language: python
+  pass_filenames: false
+  always_run: true
+  stages: [pre-commit]
+
+- id: agentguard-policy
+  name: AgentGuard — validate policy
+  description: Validate .agentguard.json (rule ids, actions, SpendGuard budgets, regexes) whenever it changes.
+  entry: agentguard policy validate
+  language: python
+  files: '^\.agentguard\.json$'
+  stages: [pre-commit]

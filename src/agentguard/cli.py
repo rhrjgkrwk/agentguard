@@ -22,15 +22,19 @@ from .engine import GuardEngine, ScanResult
 from .hook import evaluate_hook
 from .ledger import AuditLedger
 from .onboarding import (
+    ACTION_REF,
     PROJECT_POLICY_NAME,
     claude_hook_entry,
     claude_hook_snippet,
     default_claude_settings_path,
     default_cursor_mcp_path,
+    default_pre_commit_path,
     default_workflow_path,
     github_workflow_template,
     merge_claude_hook,
     merge_cursor_mcp,
+    merge_pre_commit_config,
+    pre_commit_hooks_block,
     write_github_workflow,
 )
 from .policy import Policy, template_policy
@@ -453,26 +457,34 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    """One-command onboarding: starter policy, project policy, Claude Code hook, Cursor MCP config, GitHub Action."""
+    """One-command onboarding: starter policy, project policy, Claude Code hook, Cursor MCP config, GitHub Action, pre-commit."""
     dry_run = bool(getattr(args, "dry_run", False))
     explicit_settings = getattr(args, "settings_path", None) or getattr(args, "claude_settings", None)
     explicit_cursor = getattr(args, "cursor_path", None)
     explicit_workflow = getattr(args, "workflow_path", None)
+    explicit_pre_commit = getattr(args, "pre_commit_path", None)
 
     targets = set()
     target_arg = getattr(args, "target", None)
     if target_arg:
-        targets.update(("claude", "cursor", "github-action") if target_arg == "all" else (target_arg,))
+        targets.update(
+            ("claude", "cursor", "github-action", "pre-commit")
+            if target_arg == "all"
+            else (target_arg,)
+        )
     if getattr(args, "claude", False) or explicit_settings:
         targets.add("claude")
     if getattr(args, "cursor", False) or explicit_cursor:
         targets.add("cursor")
     if getattr(args, "github_action", False) or explicit_workflow:
         targets.add("github-action")
+    if getattr(args, "pre_commit", False) or explicit_pre_commit:
+        targets.add("pre-commit")
 
     claude_requested = "claude" in targets
     cursor_requested = "cursor" in targets
     workflow_requested = "github-action" in targets
+    pre_commit_requested = "pre-commit" in targets
     settings_path: Optional[Path] = None
     if claude_requested:
         settings_path = Path(explicit_settings).expanduser() if explicit_settings else default_claude_settings_path()
@@ -482,6 +494,9 @@ def cmd_init(args: argparse.Namespace) -> int:
     workflow_path: Optional[Path] = None
     if workflow_requested:
         workflow_path = Path(explicit_workflow).expanduser() if explicit_workflow else default_workflow_path()
+    pre_commit_path: Optional[Path] = None
+    if pre_commit_requested:
+        pre_commit_path = Path(explicit_pre_commit).expanduser() if explicit_pre_commit else default_pre_commit_path()
 
     preset_name = getattr(args, "preset", None)
     project_policy_data: Optional[Dict[str, Any]] = None
@@ -607,30 +622,60 @@ def cmd_init(args: argparse.Namespace) -> int:
             backup_note = f" · backup: {w_report.backup}" if w_report.backup else ""
             lines.append(
                 f"  [ok]    GitHub Actions workflow {w_report.action}: {w_report.path} "
-                f"(uses: rhrjgkrwk/agentguard@main · mode: scan · summary: true{backup_note})"
+                f"(uses: {ACTION_REF} · mode: scan · summary: true{backup_note})"
             )
         else:
             verb = "create" if w_report.action == "would-create" else "replace"
             backup_note = f" · backup → {w_report.backup}" if w_report.backup else ""
             lines.append(
                 f"  [plan]    would {verb} {w_report.path}: pull_request + push → "
-                f"uses: rhrjgkrwk/agentguard@main (mode: scan · summary: true{backup_note})"
+                f"uses: {ACTION_REF} (mode: scan · summary: true{backup_note})"
             )
             lines.append("\n  .github/workflows/agentguard.yml:")
             for snippet_line in github_workflow_template().splitlines():
+                lines.append("    " + snippet_line)
+
+    # 6) pre-commit config (.pre-commit-config.yaml) ---------------------
+    if pre_commit_path is not None:
+        p_report = merge_pre_commit_config(pre_commit_path, dry_run=dry_run, force=bool(args.force))
+        for note in p_report.notes:
+            lines.append(f"  [note]  {note}")
+        if p_report.action == "unchanged":
+            lines.append(f"  [keep]  pre-commit config already references rhrjgkrwk/agentguard: {p_report.path}")
+        elif p_report.action == "kept":
+            lines.append(
+                f"  [keep]  pre-commit config kept as is: {p_report.path} "
+                "(use --force to replace; the original is backed up to .bak)"
+            )
+        elif p_report.action in ("created", "updated"):
+            backup_note = f" · backup: {p_report.backup}" if p_report.backup else ""
+            lines.append(
+                f"  [ok]    pre-commit config {p_report.action}: {p_report.path} "
+                f"(hooks: agentguard-staged, agentguard-policy · rev: {ACTION_REF.split('@')[-1]}{backup_note})"
+            )
+        else:
+            verb = "create" if p_report.action == "would-create" else "update"
+            backup_note = f" · backup → {p_report.backup}" if p_report.backup else ""
+            lines.append(
+                f"  [plan]    would {verb} {p_report.path}: + agentguard-staged, agentguard-policy "
+                f"(rev: {ACTION_REF.split('@')[-1]}{backup_note})"
+            )
+            lines.append("\n  .pre-commit-config.yaml block that would be added:")
+            for snippet_line in pre_commit_hooks_block().splitlines():
                 lines.append("    " + snippet_line)
 
     if dry_run:
         lines.append("\nNothing was written. Re-run without --dry-run to apply.")
     lines.append(
         "\nNext steps:\n"
-        "  1. agentguard scan . --format md        # full repository audit (grade A-F)\n"
-        "  2. agentguard scan-diff --base main     # gate uncommitted/PR diffs\n"
-        "  3. agentguard demo                      # 8 sample payloads\n"
-        "  4. agentguard hook claude < examples/pre-tool-use-block.json   # exit 2\n"
-        "  5. agentguard mcp --model claude-sonnet-4-5 -- npx -y <server-package>\n"
-        "  6. agentguard report --format html --out audit-report.html   # audit/compliance report\n"
-        "  7. agentguard policy list               # presets: balanced | strict | ci-only | fintech-kr\n"
+        "  1. agentguard doctor                    # check hook, Cursor, policy, audit log, CI, budgets\n"
+        "  2. agentguard scan . --format md        # full repository audit (grade A-F)\n"
+        "  3. agentguard scan-diff --base main     # gate uncommitted/PR diffs\n"
+        "  4. agentguard demo                      # 8 sample payloads\n"
+        "  5. agentguard hook claude < examples/pre-tool-use-block.json   # exit 2\n"
+        "  6. agentguard mcp --model claude-sonnet-4-5 -- npx -y <server-package>\n"
+        "  7. agentguard report --format html --out audit-report.html   # audit/compliance report\n"
+        "  8. agentguard policy list               # presets: balanced | strict | ci-only | fintech-kr\n"
     )
     _emit("\n".join(lines))
     return EXIT_OK
@@ -933,6 +978,21 @@ def cmd_policy(args: argparse.Namespace) -> int:
     return EXIT_ERROR
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from .doctor import render_doctor, run_checks, summarize
+
+    policy_arg = getattr(args, "policy_path", None) or getattr(args, "policy", None)
+    checks = run_checks(
+        policy_path=Path(policy_arg).expanduser() if policy_arg else None,
+        settings_path=Path(args.settings_path).expanduser() if getattr(args, "settings_path", None) else None,
+        cursor_path=Path(args.cursor_path).expanduser() if getattr(args, "cursor_path", None) else None,
+        workflow_path=Path(args.workflow_path).expanduser() if getattr(args, "workflow_path", None) else None,
+    )
+    _emit(render_doctor(checks, as_json=bool(getattr(args, "json", False))))
+    summary = summarize(checks)
+    return EXIT_ERROR if summary["fail"] else EXIT_OK
+
+
 # ---------------------------------------------------------------------------
 # parser
 # ---------------------------------------------------------------------------
@@ -1030,7 +1090,10 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.add_argument("server_argv", nargs=argparse.REMAINDER)
     mcp.set_defaults(func=cmd_mcp)
 
-    init = sub.add_parser("init", help="one-command onboarding: starter policy, project policy, Claude Code hook, Cursor MCP config")
+    init = sub.add_parser(
+        "init",
+        help="one-command onboarding: policy, Claude Code hook, Cursor MCP config, GitHub Action, pre-commit",
+    )
     init.add_argument("--claude", action="store_true", help="register the PreToolUse hook in Claude Code settings")
     init.add_argument("--settings-path", help="Claude Code settings.json to merge into (implies --claude)")
     init.add_argument("--claude-settings", help="alias of --settings-path (0.1.x scripts)")
@@ -1045,17 +1108,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument(
         "--target",
-        choices=["claude", "cursor", "github-action", "all"],
-        help="configure targets in one go (claude, cursor, github-action, or all)",
+        choices=["claude", "cursor", "github-action", "pre-commit", "all"],
+        help="configure targets in one go (claude, cursor, github-action, pre-commit, or all)",
     )
     init.add_argument(
         "--github-action",
         action="store_true",
-        help="write .github/workflows/agentguard.yml (uses: rhrjgkrwk/agentguard@main, mode: scan, summary: true)",
+        help=f"write .github/workflows/agentguard.yml (uses: {ACTION_REF}, mode: scan, summary: true)",
     )
     init.add_argument(
         "--workflow-path",
         help="GitHub Actions workflow to write (implies --github-action; default: ./.github/workflows/agentguard.yml)",
+    )
+    init.add_argument(
+        "--pre-commit",
+        action="store_true",
+        help="add the agentguard-staged and agentguard-policy hooks to .pre-commit-config.yaml (safe merge, .bak backup)",
+    )
+    init.add_argument(
+        "--pre-commit-path",
+        help="pre-commit config to merge into (implies --pre-commit; default: ./.pre-commit-config.yaml)",
     )
     init.add_argument(
         "--policy",
@@ -1153,6 +1225,26 @@ def build_parser() -> argparse.ArgumentParser:
     policy_validate = policy_sub.add_parser("validate", help="validate a policy file (exit 1 on errors)")
     policy_validate.add_argument("path", nargs="?", default=None, help="policy file (default: ./.agentguard.json, else ~/.agentguard/policy.json)")
     policy_validate.set_defaults(func=cmd_policy)
+
+    doctor = sub.add_parser(
+        "doctor",
+        help="diagnose the setup: hook, Cursor, policy, audit log, CI workflow, budgets (exit 1 on FAIL)",
+    )
+    doctor.add_argument("--json", action="store_true", help="machine-readable JSON output")
+    doctor.add_argument(
+        "--settings-path",
+        help="Claude Code settings.json to check (default: $CLAUDE_CONFIG_DIR/settings.json, else ~/.claude/settings.json)",
+    )
+    doctor.add_argument("--cursor-path", help="Cursor mcp.json to check (default: ./.cursor/mcp.json)")
+    doctor.add_argument(
+        "--workflow-path",
+        help="GitHub Actions workflow to check (default: ./.github/workflows/agentguard.yml)",
+    )
+    doctor.add_argument(
+        "--policy-path",
+        help="policy file to validate (default: ./.agentguard.json, else ~/.agentguard/policy.json)",
+    )
+    doctor.set_defaults(func=cmd_doctor)
 
     return parser
 

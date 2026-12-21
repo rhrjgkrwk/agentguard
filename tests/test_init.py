@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from agentguard.cli import main
 from agentguard.engine import GuardEngine
 from agentguard.policy import Policy, project_policy_path
@@ -352,7 +354,10 @@ def test_github_action_writes_workflow_with_scan_and_summary(tmp_path, monkeypat
     workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
     assert workflow.exists()
     text = workflow.read_text(encoding="utf-8")
-    assert "uses: rhrjgkrwk/agentguard@main" in text
+    assert "uses: rhrjgkrwk/agentguard@v0.5.0" in text
+    assert "uses: rhrjgkrwk/agentguard@main" not in text  # pinned to the release tag, not @main
+    assert "agentguard policy validate .agentguard.json" in text
+    assert "if [ -f .agentguard.json ]" in text
     assert "pull_request:" in text and "push:" in text
     assert "mode: scan" in text
     assert "summary: 'true'" in text
@@ -391,7 +396,8 @@ def test_github_action_dry_run_writes_nothing(tmp_path, monkeypatch, capsys):
     assert code == 0
     assert "dry run" in out.lower()
     assert "would create" in out
-    assert "rhrjgkrwk/agentguard@main" in out
+    assert "rhrjgkrwk/agentguard@v0.5.0" in out
+    assert "agentguard policy validate .agentguard.json" in out
     assert "summary: 'true'" in out
     assert not (tmp_path / ".github").exists()
 
@@ -415,7 +421,7 @@ def test_github_action_keeps_foreign_workflow_and_force_backs_up(tmp_path, monke
     backup = workflow.with_suffix(".yml.bak")
     assert backup.exists()
     assert backup.read_text(encoding="utf-8") == original
-    assert "uses: rhrjgkrwk/agentguard@main" in workflow.read_text(encoding="utf-8")
+    assert "uses: rhrjgkrwk/agentguard@v0.5.0" in workflow.read_text(encoding="utf-8")
 
 
 def test_workflow_path_flag_implies_github_action(tmp_path, monkeypatch, capsys):
@@ -424,7 +430,7 @@ def test_workflow_path_flag_implies_github_action(tmp_path, monkeypatch, capsys)
     code, out, _ = run(["init", "--workflow-path", str(custom)], capsys)
     assert code == 0
     assert custom.exists()
-    assert "uses: rhrjgkrwk/agentguard@main" in custom.read_text(encoding="utf-8")
+    assert "uses: rhrjgkrwk/agentguard@v0.5.0" in custom.read_text(encoding="utf-8")
     assert not (tmp_path / ".github").exists()
 
 
@@ -465,3 +471,177 @@ def test_init_policy_with_preset_writes_preset_policy(tmp_path, monkeypatch, cap
     assert "pii.kr_bank_account" in [raw["id"] for raw in data["extra_detectors"]]
     assert data["overrides"]["pii.kr_rrn"]["action"] == "block"
 
+
+
+# ---------------------------------------------------------------------------
+# pre-commit hooks (.pre-commit-config.yaml + repo .pre-commit-hooks.yaml)
+def test_pre_commit_creates_config_with_hooks(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = run(["init", "--pre-commit"], capsys)
+    assert code == 0
+    config = tmp_path / ".pre-commit-config.yaml"
+    assert config.exists()
+    text = config.read_text(encoding="utf-8")
+    assert "repo: https://github.com/rhrjgkrwk/agentguard" in text
+    assert "rev: v0.5.0" in text
+    assert "- id: agentguard-staged" in text
+    assert "- id: agentguard-policy" in text
+    assert "pre-commit config created" in out
+    assert "agentguard-staged, agentguard-policy" in out
+    assert not config.with_suffix(".yaml.bak").exists()
+
+
+def test_pre_commit_merges_into_existing_repos_keeps_backup_and_is_idempotent(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / ".pre-commit-config.yaml"
+    original = (
+        "repos:\n"
+        "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+        "    rev: v4.6.0\n"
+        "    hooks:\n"
+        "      - id: trailing-whitespace\n"
+        "\n"
+        "default_language_version:\n"
+        "  python: python3.12\n"
+    )
+    config.write_text(original, encoding="utf-8")
+
+    code, out, _ = run(["init", "--pre-commit"], capsys)
+    assert code == 0
+    assert "pre-commit config updated" in out
+    text = config.read_text(encoding="utf-8")
+    # existing repos and top-level keys survive untouched
+    assert "https://github.com/pre-commit/pre-commit-hooks" in text
+    assert "trailing-whitespace" in text
+    assert "default_language_version:\n  python: python3.12\n" in text
+    # the AgentGuard block sits inside repos:, before the next top-level key
+    assert text.index("agentguard-staged") < text.index("default_language_version")
+    assert "rev: v0.5.0" in text
+    backup = config.with_suffix(".yaml.bak")
+    assert backup.exists()
+    assert backup.read_text(encoding="utf-8") == original
+
+    yaml = pytest.importorskip("yaml")
+    doc = yaml.safe_load(text)
+    repos = [entry["repo"] for entry in doc["repos"]]
+    assert repos == ["https://github.com/pre-commit/pre-commit-hooks", "https://github.com/rhrjgkrwk/agentguard"]
+    hooks = doc["repos"][-1]["hooks"]
+    assert [hook["id"] for hook in hooks] == ["agentguard-staged", "agentguard-policy"]
+
+    # running again is a no-op and never adds a duplicate block
+    snapshot = config.read_text(encoding="utf-8")
+    code, out, _ = run(["init", "--pre-commit"], capsys)
+    assert code == 0
+    assert "already references rhrjgkrwk/agentguard" in out
+    assert config.read_text(encoding="utf-8") == snapshot
+    assert snapshot.count("rhrjgkrwk/agentguard") == 1
+
+
+def test_pre_commit_dry_run_writes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / ".pre-commit-config.yaml"
+    code, out, _ = run(["init", "--pre-commit", "--dry-run"], capsys)
+    assert code == 0
+    assert "would create" in out
+    assert "agentguard-staged, agentguard-policy" in out
+    assert "rev: v0.5.0" in out
+    assert not config.exists()
+    assert not (tmp_path / ".agentguard.json").exists()
+
+    original = "repos:\n  - repo: local\n    hooks:\n      - id: x\n"
+    config.write_text(original, encoding="utf-8")
+    code, out, _ = run(["init", "--pre-commit", "--dry-run"], capsys)
+    assert code == 0
+    assert "would update" in out
+    assert config.read_text(encoding="utf-8") == original
+    assert not config.with_suffix(".yaml.bak").exists()
+
+
+def test_pre_commit_empty_repos_list_is_filled(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / ".pre-commit-config.yaml"
+    config.write_text("repos: []\n", encoding="utf-8")
+    code, out, _ = run(["init", "--pre-commit"], capsys)
+    assert code == 0
+    text = config.read_text(encoding="utf-8")
+    assert text.startswith("repos:\n")
+    assert "agentguard-staged" in text
+    assert "repos: []" not in text
+
+
+def test_pre_commit_foreign_config_without_repos_is_kept_unless_forced(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / ".pre-commit-config.yaml"
+    original = "default_stages: [pre-commit]\n"
+    config.write_text(original, encoding="utf-8")
+
+    code, out, _ = run(["init", "--pre-commit"], capsys)
+    assert code == 0
+    assert "kept as is" in out
+    assert config.read_text(encoding="utf-8") == original
+    assert not config.with_suffix(".yaml.bak").exists()
+
+    code, out, _ = run(["init", "--pre-commit", "--force"], capsys)
+    assert code == 0
+    assert "pre-commit config updated" in out
+    assert config.with_suffix(".yaml.bak").read_text(encoding="utf-8") == original
+    assert "agentguard-staged" in config.read_text(encoding="utf-8")
+
+
+def test_pre_commit_path_flag_implies_pre_commit(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    custom = tmp_path / "tools" / "pre-commit.yaml"
+    code, out, _ = run(["init", "--pre-commit-path", str(custom)], capsys)
+    assert code == 0
+    assert custom.exists()
+    assert "agentguard-policy" in custom.read_text(encoding="utf-8")
+    assert not (tmp_path / ".pre-commit-config.yaml").exists()
+
+
+def test_target_pre_commit_only_does_not_touch_other_targets(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    claude_dir = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    code, out, _ = run(["init", "--target", "pre-commit"], capsys)
+    assert code == 0
+    assert (tmp_path / ".pre-commit-config.yaml").exists()
+    assert not claude_dir.exists()
+    assert not (tmp_path / ".cursor").exists()
+    assert not (tmp_path / ".github").exists()
+
+
+def test_target_all_includes_pre_commit(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    code, out, _ = run(["init", "--target", "all"], capsys)
+    assert code == 0
+    assert (tmp_path / ".pre-commit-config.yaml").exists()
+    assert (tmp_path / ".github" / "workflows" / "agentguard.yml").exists()
+    assert (tmp_path / ".cursor" / "mcp.json").exists()
+    assert "agentguard-staged" in (tmp_path / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+
+
+def test_repo_ships_pre_commit_hooks_definition():
+    hooks = Path(__file__).resolve().parents[1] / ".pre-commit-hooks.yaml"
+    assert hooks.exists()
+    text = hooks.read_text(encoding="utf-8")
+    assert "- id: agentguard-staged" in text
+    assert "entry: agentguard scan-diff --staged" in text
+    assert "pass_filenames: false" in text
+    assert "always_run: true" in text
+    assert "- id: agentguard-policy" in text
+    assert "entry: agentguard policy validate" in text
+    assert "language: python" in text
+    assert text.count("language: python") == 2
+    assert r"files: '^\.agentguard\.json$'" in text
+
+    yaml = pytest.importorskip("yaml")
+    doc = yaml.safe_load(text)
+    by_id = {entry["id"]: entry for entry in doc}
+    assert by_id["agentguard-staged"]["entry"] == "agentguard scan-diff --staged"
+    assert by_id["agentguard-staged"]["pass_filenames"] is False
+    assert by_id["agentguard-staged"]["always_run"] is True
+    assert by_id["agentguard-staged"]["language"] == "python"
+    assert by_id["agentguard-policy"]["entry"] == "agentguard policy validate"
+    assert by_id["agentguard-policy"]["language"] == "python"
+    assert by_id["agentguard-policy"]["files"] == r"^\.agentguard\.json$"

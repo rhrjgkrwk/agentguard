@@ -40,14 +40,15 @@ def test_action_yaml_parses_and_has_expected_io():
 
 def test_example_workflow_uses_the_published_action():
     text = EXAMPLE.read_text(encoding="utf-8")
-    assert "uses: rhrjgkrwk/agentguard@main" in text
+    assert "uses: rhrjgkrwk/agentguard@v0.5.0" in text
+    assert "agentguard policy validate .agentguard.json" in text
     assert "fetch-depth" in text
     # The copy-ready workflow stays under examples/; the repository's own CI workflow
     # (tests) must not invoke the action on itself.
     workflows = ROOT / ".github" / "workflows"
     if workflows.exists():
         for path in workflows.glob("*.y*ml"):
-            assert "rhrjgkrwk/agentguard@main" not in path.read_text(encoding="utf-8"), path.name
+            assert "rhrjgkrwk/agentguard@" not in path.read_text(encoding="utf-8"), path.name
 
 
 def test_action_shell_script_pipes_initial_commit_through_stdin():

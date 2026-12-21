@@ -4,16 +4,16 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>AgentGuard — guardrails for AI coding agents (secrets, destructive commands, spend)</title>
-<meta name="description" content="AgentGuard is a zero-dependency CLI, Claude Code hook, Cursor MCP wrapper and MCP proxy that blocks leaked secrets, destructive shell/SQL and runaway token spend before the agent acts — audits a whole repository with a grade, SARIF and markdown, turns the local audit log into a dark-mode HTML compliance report and ships policy presets for strict, CI and Korean fintech profiles." />
+<meta name="description" content="AgentGuard is a zero-dependency CLI, Claude Code hook, Cursor MCP wrapper and MCP proxy that blocks leaked secrets, destructive shell/SQL and runaway token spend before the agent acts — audits a whole repository with a grade, SARIF and markdown, turns the local audit log into a dark-mode HTML compliance report, ships policy presets for strict, CI and Korean fintech profiles, pre-commit hooks and a one-command environment doctor (agentguard doctor)." />
 <link rel="canonical" href="https://rhrjgkrwk.github.io/agentguard/" />
 <meta name="theme-color" content="#070a0f" />
 <meta property="og:type" content="website" />
 <meta property="og:title" content="AgentGuard — guardrails for AI coding agents" />
-<meta property="og:description" content="Blocks leaked secrets, destructive commands and runaway token spend in Claude Code, Cursor and any MCP client. Audits a whole repo with a grade A-F, SARIF 2.1.0 and a markdown report; turns the audit log into a single-file HTML report; ships 4 policy presets. 57 rules, zero dependencies." />
+<meta property="og:description" content="Blocks leaked secrets, destructive commands and runaway token spend in Claude Code, Cursor and any MCP client. Audits a whole repo with a grade A-F, SARIF 2.1.0 and a markdown report; turns the audit log into a single-file HTML report; ships 4 policy presets, pre-commit hooks and an environment doctor. 57 rules, zero dependencies." />
 <meta property="og:url" content="https://rhrjgkrwk.github.io/agentguard/" />
 <meta name="twitter:card" content="summary" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2335e08a'/%3E%3Cpath d='M16 6l8 3v7c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V9l8-3z' fill='%23071310'/%3E%3C/svg%3E" />
-<link rel="stylesheet" href="assets/site.css?v=0.4.0-1" />
+<link rel="stylesheet" href="assets/site.css?v=0.5.0-1" />
 </head>
 <body>
 
@@ -30,6 +30,8 @@
       <a href="#audit">Repo audit</a>
       <a href="#report">Report</a>
       <a href="#presets">Presets</a>
+      <a href="#doctor">Doctor</a>
+      <a href="#precommit">pre-commit</a>
       <a href="#rules">Rules</a>
       <a href="#install">Install</a>
       <a href="#action">GitHub Action</a>
@@ -52,10 +54,11 @@
         <p class="lede">
           AgentGuard sits between Claude Code, Cursor and any MCP client and the systems they touch.
           It blocks leaked credentials, destructive shell and SQL, and runaway token spend —
-          locally, in a few milliseconds, with an audit trail you own. New in 0.4.0:
-          <code>agentguard report --format html</code> turns the local audit log into one dark-mode
-          compliance report, and <code>agentguard policy init --preset fintech-kr</code> applies a
-          regulatory rule profile in one command.
+          locally, in a few milliseconds, with an audit trail you own. New in 0.5.0:
+          <code>agentguard doctor</code> diagnoses the whole setup in one command (hook, Cursor,
+          policy, audit log, CI pin, budgets) and <code>agentguard init --pre-commit</code> drops
+          the <code>agentguard-staged</code> / <code>agentguard-policy</code> hooks into your
+          pre-commit config.
         </p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#demo">Test the rule engine <small>↓ no install</small></a>
@@ -282,7 +285,7 @@
         <div class="code-card">
           <div class="chead"><span>terminal · exit 2 on a block</span><button class="copy" data-copy="agentguard scan .">copy</button></div>
           <pre>$ agentguard scan .
-AgentGuard <span class="g">0.4.0</span> · repository scan
+AgentGuard <span class="g">0.5.0</span> · repository scan
 root: . · 128 files scanned · 412 skipped (excluded-dir 2, gitignore 3, binary 4) · 5,840 lines · 148 ms
 <span class="y">GRADE C (60/100)</span> · <span class="r">BLOCK</span> · 2 finding(s) (2 block, 0 warn) · exit 2
   <span class="r">BLOCK src/config.py:14  [secret.aws_access_key_id] critical/block  AKIA…MPLE</span>  AWS access key ID
@@ -322,7 +325,7 @@ agentguard scan-diff --base main <span class="g">--format md</span></pre>
   <section id="report">
     <div class="wrap">
       <div class="section-head">
-        <div class="kicker">New in 0.4.0 · audit &amp; compliance report</div>
+        <div class="kicker">Since 0.4.0 · audit &amp; compliance report</div>
         <h2>Your agent log, turned into a report a reviewer can read</h2>
         <p><code>agentguard report</code> reads <code>~/.agentguard/audit.jsonl</code> (or <code>--log PATH</code>) and aggregates a window (<code>--since 7d|30d|YYYY-MM-DD|all</code>): total events, block / warn / allow counts, rule ids ranked by hits, the newest blocked cases (masked, never the raw secret) and SpendGuard token / cost totals with budget burn. Merge a repo grade with <code>--scan-json</code>, and export <code>text</code>, <code>md</code>, <code>json</code> or a single self-contained dark-mode <code>html</code> file — no CDN, no JavaScript, safe to attach to a ticket or a SOC 2 evidence folder.</p>
       </div>
@@ -330,8 +333,8 @@ agentguard scan-diff --base main <span class="g">--format md</span></pre>
         <div class="code-card">
           <div class="chead"><span>terminal · audit log → report</span><button class="copy" data-copy="agentguard report --since 30d --format text&#10;agentguard report --format html --out audit-report.html&#10;agentguard scan . --format json > scan.json && agentguard report --scan-json scan.json --format md">copy</button></div>
           <pre>$ agentguard report --since 30d
-AgentGuard <span class="g">0.4.0</span> · audit report
-log: ~/.agentguard/audit.jsonl · window: last 30d · generated 2026-12-20T22:10:00+09:00
+AgentGuard <span class="g">0.5.0</span> · audit report
+log: ~/.agentguard/audit.jsonl · window: last 30d · generated 2026-12-21T22:10:00+09:00
 <span class="r">events 128 · block 9 · warn 21 · allow 98</span>
 
 Top rules:
@@ -350,11 +353,11 @@ $ agentguard report <span class="g">--format html --out audit-report.html</span>
 $ agentguard report <span class="g">--scan-json scan.json --format md</span></pre>
         </div>
         <div class="code-card">
-          <div class="chead"><span>GitHub Step Summary card · action summary: 'true'</span><button class="copy" data-copy="- uses: rhrjgkrwk/agentguard@main&#10;  with:&#10;    mode: scan&#10;    summary: 'true'">copy</button></div>
+          <div class="chead"><span>GitHub Step Summary card · action summary: 'true'</span><button class="copy" data-copy="- uses: rhrjgkrwk/agentguard@v0.5.0&#10;  with:&#10;    mode: scan&#10;    summary: 'true'">copy</button></div>
           <pre><span class="c"># appended to $GITHUB_STEP_SUMMARY on passing AND failing runs</span>
 # <span class="g">🛡️ AgentGuard security audit — `.`</span>
 #
-# <span class="y">**Grade C** (60/100) · **BLOCK** · AgentGuard 0.4.0 · 2026-12-20</span>
+# <span class="y">**Grade C** (60/100) · **BLOCK** · AgentGuard 0.5.0 · 2026-12-21</span>
 #
 # | Metric | Value |
 # | --- | --- |
@@ -383,7 +386,7 @@ $ agentguard report <span class="g">--scan-json scan.json --format md</span></pr
   <section id="presets">
     <div class="wrap">
       <div class="section-head">
-        <div class="kicker">New in 0.4.0 · policy presets</div>
+        <div class="kicker">Since 0.4.0 · policy presets</div>
         <h2>Four policies that match how your team actually ships</h2>
         <p>Every preset is a complete, committable <code>.agentguard.json</code> built on the shipped 57-rule engine — every rule id matches <code>rules.json</code> (plus one extra Korean bank-account detector in <code>fintech-kr</code>). Pick one, preview it, write it, and validate it in CI.</p>
       </div>
@@ -501,6 +504,115 @@ $ agentguard policy validate .agentguard.json
     </div>
   </section>
 
+  <!-- ============================ DOCTOR (0.5.0) ============================ -->
+  <section id="doctor">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">New in 0.5.0 · one-command diagnosis</div>
+        <h2>Something not firing? <code>agentguard doctor</code> tells you what — and the exact fix</h2>
+        <p>One command checks the parts people actually get stuck on: the Claude Code <code>PreToolUse</code> hook in <code>~/.claude/settings.json</code>, Cursor <code>.cursor/mcp.json</code> wrapping, the active policy (<code>./.agentguard.json</code> or <code>~/.agentguard/policy.json</code>) and whether <code>agentguard policy validate</code> passes, the audit log <code>~/.agentguard/audit.jsonl</code> (writable? how many events?), your <code>.github/workflows/agentguard.yml</code> action pin, and the SpendGuard budgets (<code>session_usd</code> / <code>daily_usd</code>). Every line is <code>[PASS]</code>, <code>[WARN]</code> or <code>[FAIL]</code> with a concrete fix command; exit code <b>1</b> when any check FAILs, so onboarding scripts and CI can gate on it. <code>--json</code> for machines.</p>
+      </div>
+      <div class="install-grid">
+        <div class="code-card">
+          <div class="chead"><span>terminal · agentguard doctor</span><button class="copy" data-copy="agentguard doctor&#10;agentguard doctor --json">copy</button></div>
+          <pre>$ agentguard doctor
+AgentGuard <span class="g">0.5.0</span> · doctor
+  <span class="g">[PASS]</span> AgentGuard &amp; Python — AgentGuard 0.5.0 · rules.json 0.5.0 · Python 3.12.3
+  <span class="g">[PASS]</span> Claude Code hook — PreToolUse hook installed in ~/.claude/settings.json (1 AgentGuard entry, 1 PreToolUse entries)
+  <span class="g">[PASS]</span> Cursor MCP config — .cursor/mcp.json: 2 stdio server(s) wrapped through agentguard mcp
+  <span class="g">[PASS]</span> Policy file — .agentguard.json valid (20 override(s), 0 disabled, 1 extra detector(s))
+  <span class="g">[PASS]</span> Audit log — ~/.agentguard/audit.jsonl writable · 128 event(s)
+  <span class="y">[WARN]</span> GitHub Actions workflow — .github/workflows/agentguard.yml uses rhrjgkrwk/agentguard@main — pin a release tag for reproducible CI · policy validate step: yes
+         fix: replace @main with @v0.5.0 (uses: rhrjgkrwk/agentguard@v0.5.0)
+  <span class="g">[PASS]</span> SpendGuard budgets — session $2.00 · daily $10.00 · warn at 75% (.agentguard.json)
+
+6 pass · 1 warn · 0 fail — exit 0</pre>
+        </div>
+        <div class="code-card">
+          <div class="chead"><span>--json · exit 1 on any FAIL</span><button class="copy" data-copy="agentguard doctor --json&#10;agentguard doctor --settings-path ~/.claude/settings.json&#10;agentguard doctor --cursor-path .cursor/mcp.json --workflow-path .github/workflows/agentguard.yml">copy</button></div>
+          <pre>$ agentguard doctor <span class="g">--json</span>
+{
+  "tool": "agentguard",
+  "version": "0.5.0",
+  "python": "3.12.3",
+  "ok": false,
+  "exit_code": 1,
+  "summary": { "pass": 4, "warn": 2, "fail": 1 },
+  "checks": [
+    { "id": "policy", "title": "Policy file", "status": "FAIL",
+      "detail": ".agentguard.json: 1 validation error(s): overrides.pii.mail: unknown rule id",
+      "fix": "agentguard policy validate .agentguard.json" }
+  ]
+}
+<span class="c"># exit code: 0 when no check FAILs, 1 when at least one does</span>
+<span class="c"># checks: version · claude_hook · cursor_mcp · policy · audit_log · workflow · spend_budget</span></pre>
+        </div>
+      </div>
+      <div class="video-meta">
+        <span class="action-badge">7 checks · [PASS] / [WARN] / [FAIL] + fix command</span>
+        <span class="action-badge">--json · machine-readable summary</span>
+        <span class="action-badge">exit 1 when any check FAILs</span>
+        <span class="action-badge">--settings-path · --cursor-path · --workflow-path · --policy-path</span>
+        <span class="action-badge">Claude Code hook · Cursor MCP · policy validate</span>
+        <span class="action-badge">audit.jsonl writable + event count · SpendGuard budgets</span>
+        <span class="action-badge">workflow action pin: tag vs @main</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ PRE-COMMIT (0.5.0) ============================ -->
+  <section id="precommit">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">New in 0.5.0 · pre-commit ecosystem</div>
+        <h2>Catch the leak before the commit even lands</h2>
+        <p>The repository ships a standard <code>.pre-commit-hooks.yaml</code> with two hooks: <code>agentguard-staged</code> runs <code>agentguard scan-diff --staged</code> on every commit (exit 2 blocks it) and <code>agentguard-policy</code> runs <code>agentguard policy validate</code> whenever <code>.agentguard.json</code> changes. <code>agentguard init --pre-commit</code> merges the block into an existing <code>.pre-commit-config.yaml</code> — other repos and hooks are kept, the file is backed up to <code>.bak</code>, re-running is a no-op, and <code>--dry-run</code> writes nothing.</p>
+      </div>
+      <div class="install-grid">
+        <div class="code-card">
+          <div class="chead"><span>terminal · init --pre-commit</span><button class="copy" data-copy="agentguard init --pre-commit&#10;agentguard init --pre-commit --dry-run&#10;agentguard init --target all">copy</button></div>
+          <pre>$ agentguard init <span class="g">--pre-commit</span>
+  [ok]    pre-commit config updated: .pre-commit-config.yaml
+          (hooks: agentguard-staged, agentguard-policy · rev: v0.5.0 · backup: .pre-commit-config.yaml.bak)
+
+<span class="c"># what was merged — the rest of your .pre-commit-config.yaml is untouched</span>
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks   <span class="c"># your existing hooks</span>
+    ...
+  <span class="g">- repo: https://github.com/rhrjgkrwk/agentguard</span>
+    rev: v0.5.0
+    hooks:
+      - id: agentguard-staged
+      - id: agentguard-policy</pre>
+        </div>
+        <div class="code-card">
+          <div class="chead"><span>.pre-commit-hooks.yaml · shipped at the repo root</span><button class="copy" data-copy="- id: agentguard-staged&#10;  entry: agentguard scan-diff --staged&#10;  language: python&#10;  pass_filenames: false&#10;  always_run: true&#10;- id: agentguard-policy&#10;  entry: agentguard policy validate&#10;  language: python&#10;  files: '^\.agentguard\.json$'">copy</button></div>
+          <pre><span class="g">- id: agentguard-staged</span>
+  name: AgentGuard — scan staged changes
+  entry: agentguard scan-diff --staged
+  language: python
+  pass_filenames: false
+  always_run: true
+  stages: [pre-commit]
+
+<span class="g">- id: agentguard-policy</span>
+  name: AgentGuard — validate policy
+  entry: agentguard policy validate
+  language: python
+  files: '^\.agentguard\.json$'
+  stages: [pre-commit]</pre>
+        </div>
+      </div>
+      <div class="video-meta">
+        <span class="action-badge">.pre-commit-hooks.yaml · agentguard-staged · agentguard-policy</span>
+        <span class="action-badge">init --pre-commit · --target pre-commit|all · --pre-commit-path</span>
+        <span class="action-badge">safe merge · .bak backup · --dry-run · idempotent</span>
+        <span class="action-badge">exit 2 blocks the commit</span>
+        <span class="action-badge">rev pinned to v0.5.0</span>
+      </div>
+    </div>
+  </section>
+
   <!-- ============================ RULEBOOK ============================ -->
   <section id="rules">
     <div class="wrap">
@@ -534,23 +646,29 @@ $ agentguard policy validate .agentguard.json
       <div class="section-head">
         <div class="kicker">Install</div>
         <h2>Wired into your agent in about two minutes</h2>
-        <p>Python 3.9+, no runtime dependencies. Install straight from <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub</a>, or use the 89 KB wheel served from this page — the install works today without waiting for the PyPI release; the audit log is a file you can read with <code>tail</code>.</p>
+        <p>Python 3.9+, no runtime dependencies. Install straight from <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub</a>, or use the 95 KB wheel served from this page — the install works today without waiting for the PyPI release; the audit log is a file you can read with <code>tail</code>.</p>
       </div>
       <div class="install-grid">
         <div class="code-card">
-          <div class="chead"><span>1 · install + one-command onboarding</span><button class="copy" data-copy="pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl && agentguard scan . --format md && agentguard init --claude && agentguard report --format html --out audit-report.html">copy</button></div>
+          <div class="chead"><span>1 · install + one-command onboarding</span><button class="copy" data-copy="pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.5.0-py3-none-any.whl && agentguard doctor && agentguard scan . --format md && agentguard init --claude && agentguard init --pre-commit">copy</button></div>
           <pre><span class="c"># from GitHub (source)</span>
 pip install <span class="g">git+https://github.com/rhrjgkrwk/agentguard.git</span>
 <span class="c"># wheel hosted on this page — no account needed</span>
-pipx install <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl</span>
+pipx install <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.5.0-py3-none-any.whl</span>
 <span class="c"># or inside a virtualenv</span>
-pip install  <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.4.0-py3-none-any.whl</span>
+pip install  <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.5.0-py3-none-any.whl</span>
+
+<span class="c"># check the whole setup: hook, Cursor, policy, audit log, CI pin, budgets</span>
+agentguard doctor
 
 <span class="c"># full repo audit: grade A-F, masked findings, markdown report</span>
 agentguard scan . --format md &gt; AGENTGUARD_AUDIT.md
 
 <span class="c"># one command: policy + Claude Code hook (idempotent, backup kept)</span>
 agentguard init --claude
+
+<span class="c"># pre-commit hooks: scan staged lines + validate .agentguard.json</span>
+agentguard init --pre-commit
 
 <span class="c"># audit/compliance report from the local ledger (dark HTML, 0 JS/CDN)</span>
 agentguard report --format html --out audit-report.html
@@ -615,11 +733,13 @@ agentguard audit stats --json</pre>
         </div>
       </div>
       <ol class="install-steps">
+        <li>Check everything at once after installing: <code>agentguard doctor</code> (add <code>--json</code> for machines). Exit 1 means a check FAILed and the fix command is printed next to it.</li>
         <li>Test the hook by hand: <code>agentguard hook claude &lt; examples/pre-tool-use-block.json</code> → exit 2.</li>
         <li>Budgets live in <code>~/.agentguard/policy.json</code>: <code>agentguard spend budget --session 2 --daily 10</code>.</li>
         <li>A committed <code>.agentguard.json</code> in a repo (written by <code>agentguard init --policy</code> or <code>agentguard policy init --preset &lt;name&gt;</code>) takes precedence over the per-user policy for every command run from that directory.</li>
         <li>Every decision is appended to <code>~/.agentguard/audit.jsonl</code> (mode 0600, rotated at 8 MB). Turn it into a report: <code>agentguard report --format html --out audit-report.html</code>.</li>
-        <li>Wire CI in one command: <code>agentguard init --github-action</code> writes <code>.github/workflows/agentguard.yml</code> (<code>mode: scan</code> + <code>summary: true</code>).</li>
+        <li>Wire CI in one command: <code>agentguard init --github-action</code> writes <code>.github/workflows/agentguard.yml</code> (<code>uses: rhrjgkrwk/agentguard@v0.5.0</code>, <code>mode: scan</code>, <code>summary: true</code>, plus a <code>policy validate</code> step when <code>.agentguard.json</code> exists).</li>
+        <li>Gate local commits too: <code>agentguard init --pre-commit</code> merges <code>agentguard-staged</code> and <code>agentguard-policy</code> into <code>.pre-commit-config.yaml</code> (backup + idempotent).</li>
       </ol>
     </div>
   </section>
@@ -628,13 +748,13 @@ agentguard audit stats --json</pre>
   <section id="action">
     <div class="wrap">
       <div class="section-head">
-        <div class="kicker">GitHub Action 0.4.0 · <code>uses: rhrjgkrwk/agentguard@main</code></div>
+        <div class="kicker">GitHub Action 0.5.0 · <code>uses: rhrjgkrwk/agentguard@v0.5.0</code></div>
         <h2>Block the secret before it is merged — and leave a grade in the job summary</h2>
-        <p>The composite action installs the CLI from the pinned commit and runs in two modes: <code>mode: diff</code> (default) gates only the added (<code>+</code>) lines of a pull request or push with <code>agentguard scan-diff</code>, while <code>mode: scan</code> audits the whole repository with <code>agentguard scan</code> and a grade A–F. With <code>summary: 'true'</code> (default) a markdown grade/block card lands in <code>$GITHUB_STEP_SUMMARY</code> for passing and failing runs alike. <code>agentguard init --github-action</code> writes this workflow for you.</p>
+        <p>The composite action installs the CLI from the pinned commit and runs in two modes: <code>mode: diff</code> (default) gates only the added (<code>+</code>) lines of a pull request or push with <code>agentguard scan-diff</code>, while <code>mode: scan</code> audits the whole repository with <code>agentguard scan</code> and a grade A–F. With <code>summary: 'true'</code> (default) a markdown grade/block card lands in <code>$GITHUB_STEP_SUMMARY</code> for passing and failing runs alike. <code>agentguard init --github-action</code> writes this workflow for you — pinned to the <code>v0.5.0</code> tag instead of <code>@main</code>, and with an automatic <code>agentguard policy validate .agentguard.json</code> step whenever the repository carries a committed policy.</p>
       </div>
       <div class="install-grid">
         <div class="code-card">
-          <div class="chead"><span>.github/workflows/agentguard.yml · written by init --github-action</span><button class="copy" data-copy="- uses: actions/checkout@v4&#10;  with: { fetch-depth: 0 }&#10;- uses: rhrjgkrwk/agentguard@main&#10;  with:&#10;    mode: scan              # or diff (default, added PR lines only)&#10;    scan-path: .&#10;    fail-on: block          # block | warn | none&#10;    summary: 'true'         # markdown card -> $GITHUB_STEP_SUMMARY&#10;    # baseline: .agentguard-baseline.json&#10;    # sarif-output: agentguard.sarif">copy</button></div>
+          <div class="chead"><span>.github/workflows/agentguard.yml · written by init --github-action</span><button class="copy" data-copy="- uses: actions/checkout@v4&#10;  with: { fetch-depth: 0 }&#10;- uses: rhrjgkrwk/agentguard@v0.5.0&#10;  with:&#10;    mode: scan              # or diff (default, added PR lines only)&#10;    scan-path: .&#10;    fail-on: block          # block | warn | none&#10;    summary: 'true'         # markdown card -> $GITHUB_STEP_SUMMARY&#10;    # baseline: .agentguard-baseline.json&#10;    # sarif-output: agentguard.sarif&#10;- name: Validate .agentguard.json policy&#10;  shell: bash&#10;  run: |&#10;    if [ -f .agentguard.json ]; then agentguard policy validate .agentguard.json; fi">copy</button></div>
           <pre><span class="c"># add to any repository — PRs and pushes are gated</span>
 name: agentguard
 on: [pull_request, push]
@@ -646,7 +766,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: <span class="g">rhrjgkrwk/agentguard@main</span>
+      - uses: <span class="g">rhrjgkrwk/agentguard@v0.5.0</span>   <span class="c"># release tag pin (or @main)</span>
         with:
           <span class="g">mode: scan</span>          <span class="c"># or diff (default): added PR lines only</span>
           scan-path: .
@@ -655,7 +775,14 @@ jobs:
           <span class="g">summary: 'true'</span>     <span class="c"># markdown grade/block card -> Step Summary</span>
           <span class="c"># baseline: .agentguard-baseline.json   # legacy debt ignored</span>
           <span class="c"># sarif-output: agentguard.sarif        # -> upload-sarif</span>
-          <span class="c"># legacy inputs kept: base, strict-warn, args, python-version</span></pre>
+          <span class="c"># legacy inputs kept: base, strict-warn, args, python-version</span>
+      - name: Validate .agentguard.json policy
+        <span class="c"># runs only when the repo carries a committed .agentguard.json</span>
+        shell: bash
+        run: |
+          if [ -f .agentguard.json ]; then
+            agentguard policy validate .agentguard.json
+          fi</pre>
         </div>
         <div class="code-card">
           <div class="chead"><span>same engine locally · exit 2 = blocked</span><button class="copy" data-copy="agentguard scan-diff --base main">copy</button></div>
@@ -678,6 +805,8 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
         <span class="action-badge">baseline · fail-on block|warn|none</span>
         <span class="action-badge">sarif-output: agentguard.sarif</span>
         <span class="action-badge">summary: true → $GITHUB_STEP_SUMMARY card</span>
+        <span class="action-badge">pinned: uses: rhrjgkrwk/agentguard@v0.5.0</span>
+        <span class="action-badge">template: policy validate step when .agentguard.json exists</span>
         <span class="action-badge">agentguard init --github-action · --target all</span>
         <span class="action-badge">--base REF · --staged · --stdin · --strict-warn</span>
         <span class="action-badge">policy-aware · .agentguard.json / presets</span>
@@ -777,8 +906,16 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
           <p>Nothing leaves the machine. <code>agentguard report</code> reads the local <code>~/.agentguard/audit.jsonl</code> and writes text, markdown, HTML or JSON to stdout or <code>--out FILE</code>. The HTML report is one self-contained document: inline CSS, no JavaScript, no CDN. Excerpts are masked and payload hashes truncated, and the raw secret is never written to the ledger in the first place.</p>
         </details>
         <details>
-          <summary>What is shipping next after 0.4.0?</summary>
-          <p>0.4.0 shipped the audit/compliance report (<code>agentguard report</code> with a single-file dark HTML export), four policy presets (<code>balanced</code>, <code>strict</code>, <code>ci-only</code>, <code>fintech-kr</code>) with <code>agentguard policy validate</code>, <code>agentguard init --github-action</code> and the v0.4.0 GitHub Action that writes a grade/block card to the Step Summary. Next: PyPI/npm distribution, publishing to the MCP Registry, and the hosted Pro layer (audit retention, Slack alerts). The <a href="#changelog">shipping log</a> lists exactly what is in each release.</p>
+          <summary>I installed it — how do I know it is actually wired up?</summary>
+          <p>Run <code>agentguard doctor</code>. It checks the seven places things go wrong (versions, Claude Code <code>PreToolUse</code> hook, Cursor <code>.cursor/mcp.json</code> wrapping, the active policy with <code>policy validate</code>, the audit log and its event count, the GitHub Actions workflow action pin, and SpendGuard budgets), prints <code>[PASS]</code> / <code>[WARN]</code> / <code>[FAIL]</code> with a fix command next to anything that is not PASS, and exits 1 if any check FAILs. <code>agentguard doctor --json</code> returns the same result as JSON for scripts.</p>
+        </details>
+        <details>
+          <summary>Can it run as a pre-commit hook instead of (or as well as) the Claude Code hook?</summary>
+          <p>Yes. The repo ships <code>.pre-commit-hooks.yaml</code> with <code>agentguard-staged</code> (runs <code>agentguard scan-diff --staged</code>, exit 2 blocks the commit) and <code>agentguard-policy</code> (runs <code>agentguard policy validate</code> when <code>.agentguard.json</code> changes). <code>agentguard init --pre-commit</code> merges the block into your existing <code>.pre-commit-config.yaml</code>, keeps every other repo and hook, writes a <code>.bak</code> backup, and does nothing on a second run.</p>
+        </details>
+        <details>
+          <summary>What is shipping next after 0.5.0?</summary>
+          <p>0.5.0 shipped <code>agentguard doctor</code>, the pre-commit hooks (<code>.pre-commit-hooks.yaml</code> + <code>init --pre-commit</code>), the <code>v0.5.0</code> tag pin and automatic <code>policy validate</code> step in the GitHub Action template. Next: PyPI/npm distribution, publishing to the MCP Registry, and the hosted Pro layer (audit retention, Slack alerts). The <a href="#changelog">shipping log</a> lists exactly what is in each release.</p>
         </details>
       </div>
     </div>
@@ -789,10 +926,15 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
     <div class="wrap">
       <div class="section-head">
         <div class="kicker">Shipping log</div>
-        <h2>What is actually in 0.4.0</h2>
+        <h2>What is actually in 0.5.0</h2>
         <p>Written down so the next version is measured against something instead of a feeling.</p>
       </div>
       <div class="grid-3">
+        <article class="card">
+          <div class="count">0.5.0 · 2026-12-21</div>
+          <h3>Shipped</h3>
+          <p>Environment doctor <code>agentguard doctor [--json]</code> — seven checks (versions, Claude Code <code>PreToolUse</code> hook, Cursor <code>.cursor/mcp.json</code> wrapping, policy + <code>policy validate</code>, audit log writable + event count, workflow action pin, SpendGuard budgets) with <code>[PASS]</code>/<code>[WARN]</code>/<code>[FAIL]</code> + fix command and exit 1 on any FAIL; pre-commit ecosystem: standard <code>.pre-commit-hooks.yaml</code> (<code>agentguard-staged</code> → <code>agentguard scan-diff --staged</code>, <code>agentguard-policy</code> → <code>agentguard policy validate</code>) and <code>agentguard init --pre-commit</code> / <code>--target pre-commit|all</code> safe merge (backup, dry-run, idempotent); <code>init --github-action</code> template pinned to <code>rhrjgkrwk/agentguard@v0.5.0</code> with an automatic <code>policy validate</code> step when <code>.agentguard.json</code> exists; 95 KB wheel; 57 rules unchanged.</p>
+        </article>
         <article class="card">
           <div class="count">0.4.0 · 2026-12-20</div>
           <h3>Shipped</h3>
@@ -897,7 +1039,7 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
     <span>AgentGuard · MIT · built for agents that run unattended</span>
     <a href="rules.json" target="_blank" rel="noopener">rules.json</a>
     <a href="parity.json" target="_blank" rel="noopener">parity fixtures</a>
-    <a href="downloads/agentguard-0.4.0-py3-none-any.whl">wheel 89 KB</a>
+    <a href="downloads/agentguard-0.5.0-py3-none-any.whl">wheel 95 KB</a>
     <a href="assets/demo.mp4">60s demo (0.7 MB)</a>
     <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub ↗</a>
     <a href="#install">Install</a>
@@ -909,7 +1051,7 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
 
 <script src="rules.js"></script>
 <script src="parity.json.js"></script>
-<script src="assets/engine.js?v=0.4.0-1"></script>
-<script src="assets/app.js?v=0.4.0-1"></script>
+<script src="assets/engine.js?v=0.5.0-1"></script>
+<script src="assets/app.js?v=0.5.0-1"></script>
 </body>
 </html>

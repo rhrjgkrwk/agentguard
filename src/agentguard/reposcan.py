@@ -24,6 +24,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from . import __version__
 from .diffscan import SCAN_CONTEXTS, file_context, finding_fingerprint
 from .engine import GuardEngine
+from .onboarding import ACTION_REF
 from .rules import SEVERITY_ORDER
 
 # ---------------------------------------------------------------------------
@@ -866,7 +867,7 @@ def render_repo_markdown(result: RepoScanResult) -> str:
     ]
     next_steps = [
         "Accept existing debt once: `agentguard scan . --write-baseline .agentguard-baseline.json`, commit the file, then gate CI with `agentguard scan . --baseline .agentguard-baseline.json`.",
-        "Upload to GitHub Code Scanning: `agentguard scan . --format sarif > agentguard.sarif` (or use `uses: rhrjgkrwk/agentguard@main` in a workflow).",
+        f"Upload to GitHub Code Scanning: `agentguard scan . --format sarif > agentguard.sarif` (or use `uses: {ACTION_REF}` in a workflow).",
         "Inspect a rule: `agentguard rules show <rule-id>`; tune or allowlist it in `.agentguard.json`.",
     ]
     return _render_markdown(
@@ -895,7 +896,7 @@ def render_diff_markdown(result: Any) -> str:
     ]
     next_steps = [
         "Fix the flagged lines, or run `git diff | agentguard scan-diff --stdin --format sarif` and upload the SARIF to GitHub Code Scanning.",
-        "Gate every pull request: add the composite action `uses: rhrjgkrwk/agentguard@main` (see `examples/agentguard-action.yml`).",
+        f"Gate every pull request: add the composite action `uses: {ACTION_REF}` (see `examples/agentguard-action.yml`).",
         "For legacy debt across the whole repo: `agentguard scan . --write-baseline .agentguard-baseline.json`.",
     ]
     return _render_markdown(

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentguard"
-version = "0.4.0"
-description = "Runtime guardrails for AI coding agents: secret/PII redaction, destructive command and SQL blocking, a token-spend circuit breaker, repo audit reports and policy presets."
+version = "0.5.0"
+description = "Runtime guardrails for AI coding agents: secret/PII redaction, destructive command and SQL blocking, a token-spend circuit breaker, repo audit reports, policy presets, pre-commit hooks and an environment doctor."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
