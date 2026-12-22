@@ -9,10 +9,17 @@ One command checks the parts of an AgentGuard installation people actually get s
    ``agentguard policy validate`` result,
 5. the audit log ``~/.agentguard/audit.jsonl`` (writable? how many events?),
 6. the GitHub Actions workflow ``.github/workflows/agentguard.yml`` and its action pin,
-7. the SpendGuard budgets (``session_usd`` / ``daily_usd``).
+7. the pre-commit config ``.pre-commit-config.yaml`` and its AgentGuard hooks,
+8. the SpendGuard budgets (``session_usd`` / ``daily_usd``).
 
 Every check is ``PASS``, ``WARN`` or ``FAIL`` and carries a concrete fix command. The
 command exits 1 when any check FAILs, so it can gate an onboarding script or a CI step.
+
+``agentguard doctor --fix [--dry-run]`` applies the narrow, reversible fixes for WARN
+checks — Claude hook merge, Cursor MCP wrapping, ``balanced`` policy file, workflow tag pin
+or template, pre-commit merge — each with a ``.bak`` backup and never touching a FAIL
+(broken JSON, invalid policy, unwritable log), then re-runs the checks and reports the
+before → after summary. ``--dry-run`` plans the fixes and writes zero files.
 """
 
 from __future__ import annotations
@@ -24,19 +31,26 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__
 from .ledger import AuditLedger
 from .onboarding import (
     HOOK_MARKER,
+    PRE_COMMIT_HOOK_IDS,
+    PRE_COMMIT_MARKER,
     default_claude_settings_path,
     default_cursor_mcp_path,
+    default_pre_commit_path,
     default_workflow_path,
     is_agentguard_wrapped,
+    merge_claude_hook,
+    merge_cursor_mcp,
+    merge_pre_commit_config,
+    write_github_workflow,
 )
 from .policy import Policy, default_home
-from .presets import find_default_policy, validate_policy_file
+from .presets import find_default_policy, preset_policy, validate_policy_file
 from .rules import load_rules_data
 
 PASS = "PASS"
@@ -45,6 +59,7 @@ FAIL = "FAIL"
 
 _ACTION_REF_RE = re.compile(r"rhrjgkrwk/agentguard@([A-Za-z0-9._/\-]+)")
 _PINNED_TAG_RE = re.compile(r"^v\d")
+_PRE_COMMIT_REV_RE = re.compile(r"rev\s*:\s*['\"]?(v[\w.\-]+)['\"]?")
 
 
 @dataclass
@@ -312,6 +327,34 @@ def _check_workflow(path: Path) -> Check:
     )
 
 
+def _check_pre_commit(path: Path) -> Check:
+    title = "pre-commit config"
+    if not path.exists():
+        return Check("pre_commit", title, WARN, f"no pre-commit config at {path}", "agentguard init --pre-commit")
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return Check("pre_commit", title, FAIL, f"cannot read {path}: {exc}", f"chmod u+r {path}")
+    if PRE_COMMIT_MARKER in raw:
+        found = [hook_id for hook_id in PRE_COMMIT_HOOK_IDS if hook_id in raw]
+        hooks_note = f"hooks: {', '.join(found)}" if found else "hook ids not listed"
+        rev_match = _PRE_COMMIT_REV_RE.search(raw)
+        rev_note = f" · rev: {rev_match.group(1)}" if rev_match else ""
+        return Check(
+            "pre_commit",
+            title,
+            PASS,
+            f"{path} references rhrjgkrwk/agentguard ({hooks_note}{rev_note})",
+        )
+    return Check(
+        "pre_commit",
+        title,
+        WARN,
+        f"{path} has no rhrjgkrwk/agentguard hooks",
+        "agentguard init --pre-commit",
+    )
+
+
 def _check_budgets(policy: Policy) -> Check:
     title = "SpendGuard budgets"
     budgets = dict(load_rules_data().get("budgets") or {})
@@ -351,35 +394,269 @@ def _check_budgets(policy: Policy) -> Check:
 
 # ---------------------------------------------------------------------------
 # runner
+@dataclass
+class DoctorPaths:
+    base: Path
+    home: Path
+    policy: Optional[Path]
+    settings: Path
+    cursor: Path
+    workflow: Path
+    pre_commit: Path
+
+
+def resolve_paths(
+    policy_path: Optional[Path] = None,
+    settings_path: Optional[Path] = None,
+    cursor_path: Optional[Path] = None,
+    workflow_path: Optional[Path] = None,
+    pre_commit_path: Optional[Path] = None,
+    cwd: Optional[Path] = None,
+    home: Optional[Path] = None,
+) -> DoctorPaths:
+    base = Path(cwd) if cwd is not None else Path.cwd()
+    agentguard_home = Path(home) if home is not None else default_home()
+    return DoctorPaths(
+        base=base,
+        home=agentguard_home,
+        policy=Path(policy_path).expanduser() if policy_path is not None else None,
+        settings=Path(settings_path).expanduser() if settings_path is not None else default_claude_settings_path(),
+        cursor=Path(cursor_path).expanduser() if cursor_path is not None else default_cursor_mcp_path(base),
+        workflow=Path(workflow_path).expanduser() if workflow_path is not None else default_workflow_path(base),
+        pre_commit=Path(pre_commit_path).expanduser() if pre_commit_path is not None else default_pre_commit_path(base),
+    )
+
+
 def run_checks(
     policy_path: Optional[Path] = None,
     settings_path: Optional[Path] = None,
     cursor_path: Optional[Path] = None,
     workflow_path: Optional[Path] = None,
+    pre_commit_path: Optional[Path] = None,
     cwd: Optional[Path] = None,
     home: Optional[Path] = None,
 ) -> List[Check]:
-    base = Path(cwd) if cwd is not None else Path.cwd()
-    agentguard_home = Path(home) if home is not None else default_home()
-
-    resolved_settings = Path(settings_path).expanduser() if settings_path is not None else default_claude_settings_path()
-    resolved_cursor = Path(cursor_path).expanduser() if cursor_path is not None else default_cursor_mcp_path(base)
-    resolved_workflow = Path(workflow_path).expanduser() if workflow_path is not None else default_workflow_path(base)
+    paths = resolve_paths(
+        policy_path=policy_path,
+        settings_path=settings_path,
+        cursor_path=cursor_path,
+        workflow_path=workflow_path,
+        pre_commit_path=pre_commit_path,
+        cwd=cwd,
+        home=home,
+    )
 
     try:
-        policy = Policy.load(Path(policy_path).expanduser() if policy_path is not None else None, home=agentguard_home)
+        policy = Policy.load(paths.policy, home=paths.home)
     except (OSError, ValueError, json.JSONDecodeError):
-        policy = Policy(home=agentguard_home)
+        policy = Policy(home=paths.home)
 
     return [
         _check_version(),
-        _check_claude_hook(resolved_settings),
-        _check_cursor(resolved_cursor),
-        _check_policy(Path(policy_path).expanduser() if policy_path is not None else None, base, agentguard_home),
-        _check_audit_log(agentguard_home),
-        _check_workflow(resolved_workflow),
+        _check_claude_hook(paths.settings),
+        _check_cursor(paths.cursor),
+        _check_policy(paths.policy, paths.base, paths.home),
+        _check_audit_log(paths.home),
+        _check_workflow(paths.workflow),
+        _check_pre_commit(paths.pre_commit),
         _check_budgets(policy),
     ]
+
+
+# ---------------------------------------------------------------------------
+# --fix
+def _skip(check: Check, reason: str, manual: str = "") -> "Fix":
+    return Fix(
+        check=check.id,
+        status="skipped",
+        detail=reason,
+        manual=manual if manual else check.fix,
+    )
+
+
+def _applied(check: Check, dry_run: bool, action: str, path: Path, detail: str, backup: Optional[Path] = None) -> "Fix":
+    return Fix(
+        check=check.id,
+        status="would-apply" if dry_run else "applied",
+        action=action,
+        path=str(path),
+        backup=str(backup) if backup else "",
+        detail=detail,
+    )
+
+
+def _fix_claude_hook(check: Check, path: Path, dry_run: bool) -> "Fix":
+    report = merge_claude_hook(path, dry_run=dry_run)
+    if not report.changed:
+        return _skip(check, f"hook already present in {report.path}")
+    verb = "would merge" if dry_run else "merged"
+    detail = f"{verb} PreToolUse hook into {report.path} (1 added · {report.kept_entries} existing entries kept)"
+    if report.notes:
+        detail += " · " + "; ".join(report.notes)
+    return _applied(check, dry_run, report.action, report.path, detail, report.backup)
+
+
+def _fix_cursor(check: Check, path: Path, dry_run: bool) -> "Fix":
+    report = merge_cursor_mcp(path, dry_run=dry_run)
+    if not report.changed:
+        return _skip(check, f"no unwrapped stdio server in {report.path}")
+    wrapped_names = ", ".join(report.wrapped) if report.wrapped else "none"
+    verb = "would wrap" if dry_run else "wrapped"
+    detail = (
+        f"{verb} {len(report.wrapped)} server(s) in {report.path} ({wrapped_names}) · "
+        f"{len(report.already_wrapped)} already wrapped · {report.kept_entries} kept"
+    )
+    if report.notes:
+        detail += " · " + "; ".join(report.notes)
+    return _applied(check, dry_run, report.action, report.path, detail, report.backup)
+
+
+def _fix_policy(check: Check, paths: DoctorPaths, dry_run: bool) -> "Fix":
+    if paths.policy is not None:
+        return _skip(check, f"explicit policy file {paths.policy} is missing or invalid — not overwritten")
+    target = paths.base / ".agentguard.json"
+    if target.exists():
+        return _skip(check, f"{target} already exists — left untouched")
+    data = preset_policy("balanced")
+    if dry_run:
+        return _applied(check, True, "would-create", target, f"would write balanced preset policy to {target}")
+    try:
+        target.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        try:
+            target.chmod(0o600)
+        except OSError:  # pragma: no cover
+            pass
+    except OSError as exc:
+        return _skip(check, f"could not write {target}: {exc}")
+    return _applied(check, False, "created", target, f"wrote balanced preset policy to {target}")
+
+
+def _fix_workflow(check: Check, path: Path, dry_run: bool) -> "Fix":
+    latest = f"v{__version__}"
+    if not path.exists():
+        report = write_github_workflow(path, dry_run=dry_run, force=False)
+        if not report.changed:
+            return _skip(check, "; ".join(report.notes) or f"{path} was not written")
+        detail = f"{'would write' if dry_run else 'wrote'} workflow {report.path} (uses: rhrjgkrwk/agentguard@{latest} · mode: scan · summary: true)"
+        return _applied(check, dry_run, report.action, report.path, detail, report.backup)
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return _skip(check, f"cannot read {path}: {exc}")
+    match = _ACTION_REF_RE.search(raw)
+    if not match:
+        return _skip(check, f"{path} does not reference rhrjgkrwk/agentguard — left untouched")
+    ref = match.group(1)
+    new_raw = _ACTION_REF_RE.sub(f"rhrjgkrwk/agentguard@{latest}", raw)
+    if new_raw == raw:
+        return _skip(check, f"{path} already pins @{latest}")
+    backup = path.with_suffix(path.suffix + ".bak")
+    if dry_run:
+        return _applied(
+            check,
+            True,
+            "would-update",
+            path,
+            f"would update rhrjgkrwk/agentguard@{ref} → @{latest} in {path}",
+            backup,
+        )
+    try:
+        backup.write_text(raw, encoding="utf-8")
+        path.write_text(new_raw, encoding="utf-8")
+    except OSError as exc:
+        return _skip(check, f"could not update {path}: {exc}")
+    return _applied(check, False, "updated", path, f"updated rhrjgkrwk/agentguard@{ref} → @{latest} in {path}", backup)
+
+
+def _fix_pre_commit(check: Check, path: Path, dry_run: bool) -> "Fix":
+    report = merge_pre_commit_config(path, dry_run=dry_run, force=False)
+    if report.changed:
+        verb = "would merge" if dry_run else "merged"
+        detail = f"{verb} agentguard-staged + agentguard-policy hooks into {report.path}"
+        if report.notes:
+            detail += " · " + "; ".join(report.notes)
+        return _applied(check, dry_run, report.action, report.path, detail, report.backup)
+    if report.action == "kept":
+        reason = "; ".join(report.notes) or f"{report.path} has no top-level 'repos:' list — left untouched"
+        return _skip(check, reason, manual="agentguard init --pre-commit --force")
+    return _skip(check, f"pre-commit config {report.path} already references rhrjgkrwk/agentguard")
+
+
+@dataclass
+class Fix:
+    check: str
+    status: str  # applied | would-apply | skipped
+    action: str = ""
+    path: str = ""
+    backup: str = ""
+    detail: str = ""
+    manual: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "check": self.check,
+            "status": self.status,
+            "action": self.action,
+            "path": self.path,
+            "backup": self.backup,
+            "detail": self.detail,
+            "manual": self.manual,
+        }
+
+
+def apply_fixes(
+    checks: List[Check],
+    policy_path: Optional[Path] = None,
+    settings_path: Optional[Path] = None,
+    cursor_path: Optional[Path] = None,
+    workflow_path: Optional[Path] = None,
+    pre_commit_path: Optional[Path] = None,
+    cwd: Optional[Path] = None,
+    home: Optional[Path] = None,
+    dry_run: bool = False,
+) -> Tuple[List[Fix], List[Fix]]:
+    """Apply reversible fixes for WARN checks; never touch a FAIL.
+
+    Returns ``(fixes_applied, fixes_skipped)``. In ``dry_run`` every applicable fix is
+    reported with status ``would-apply`` and no file is written.
+    """
+    paths = resolve_paths(
+        policy_path=policy_path,
+        settings_path=settings_path,
+        cursor_path=cursor_path,
+        workflow_path=workflow_path,
+        pre_commit_path=pre_commit_path,
+        cwd=cwd,
+        home=home,
+    )
+    handlers: Dict[str, Callable[[Check], Fix]] = {
+        "claude_hook": lambda check: _fix_claude_hook(check, paths.settings, dry_run),
+        "cursor_mcp": lambda check: _fix_cursor(check, paths.cursor, dry_run),
+        "policy": lambda check: _fix_policy(check, paths, dry_run),
+        "workflow": lambda check: _fix_workflow(check, paths.workflow, dry_run),
+        "pre_commit": lambda check: _fix_pre_commit(check, paths.pre_commit, dry_run),
+    }
+    applied: List[Fix] = []
+    skipped: List[Fix] = []
+    for check in checks:
+        if check.status == PASS:
+            continue
+        if check.status == FAIL:
+            skipped.append(_skip(check, f"FAIL: {check.detail} — not touched"))
+            continue
+        handler = handlers.get(check.id)
+        if handler is None:
+            skipped.append(_skip(check, f"no automatic fix for {check.id}"))
+            continue
+        try:
+            fix = handler(check)
+        except OSError as exc:
+            fix = _skip(check, f"could not apply fix: {exc}")
+        if fix.status in ("applied", "would-apply"):
+            applied.append(fix)
+        else:
+            skipped.append(fix)
+    return applied, skipped
 
 
 def doctor_payload(checks: List[Check]) -> Dict[str, Any]:
@@ -408,4 +685,84 @@ def render_doctor(checks: List[Check], as_json: bool = False) -> str:
     exit_code = 1 if summary["fail"] else 0
     lines.append("")
     lines.append(f"{summary['pass']} pass · {summary['warn']} warn · {summary['fail']} fail — exit {exit_code}")
+    return "\n".join(lines)
+
+
+def _summary_text(checks: List[Check]) -> str:
+    summary = summarize(checks)
+    return f"{summary['pass']} pass · {summary['warn']} warn · {summary['fail']} fail"
+
+
+def _state_payload(checks: List[Check]) -> Dict[str, Any]:
+    summary = summarize(checks)
+    return {
+        "summary": summary,
+        "exit_code": 1 if summary["fail"] else 0,
+        "checks": [check.to_dict() for check in checks],
+    }
+
+
+def doctor_fix_payload(
+    before: List[Check],
+    after: List[Check],
+    fixes_applied: List[Fix],
+    fixes_skipped: List[Fix],
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    after_state = _state_payload(after)
+    return {
+        "tool": "agentguard",
+        "version": __version__,
+        "python": platform.python_version(),
+        "ok": after_state["summary"]["fail"] == 0,
+        "exit_code": after_state["exit_code"],
+        "dry_run": bool(dry_run),
+        "summary": after_state["summary"],
+        "checks": after_state["checks"],
+        "before": _state_payload(before),
+        "after": after_state,
+        "fixes_applied": [fix.to_dict() for fix in fixes_applied],
+        "fixes_skipped": [fix.to_dict() for fix in fixes_skipped],
+    }
+
+
+def render_doctor_fix(
+    before: List[Check],
+    after: List[Check],
+    fixes_applied: List[Fix],
+    fixes_skipped: List[Fix],
+    dry_run: bool = False,
+    as_json: bool = False,
+) -> str:
+    if as_json:
+        return json.dumps(
+            doctor_fix_payload(before, after, fixes_applied, fixes_skipped, dry_run=dry_run),
+            ensure_ascii=False,
+            indent=2,
+        )
+    header = f"AgentGuard {__version__} · doctor --fix"
+    header += " · dry run (no files will be changed)" if dry_run else ""
+    lines: List[str] = [header, f"before: {_summary_text(before)}"]
+    if fixes_applied:
+        label = "fixes planned" if dry_run else "fixes applied"
+        lines.append(f"{label} ({len(fixes_applied)}):")
+        for fix in fixes_applied:
+            tag = "plan" if fix.status == "would-apply" else "ok"
+            backup = f" · backup: {fix.backup}" if fix.backup else ""
+            lines.append(f"  [{tag}]   {fix.check}: {fix.detail}{backup}")
+    if fixes_skipped:
+        lines.append(f"fixes skipped ({len(fixes_skipped)}):")
+        for fix in fixes_skipped:
+            manual = f" · manual: {fix.manual}" if fix.manual else ""
+            lines.append(f"  [skip]  {fix.check}: {fix.detail}{manual}")
+    lines.append("after:")
+    for check in after:
+        lines.append(f"  [{check.status}] {check.title} — {check.detail}")
+        if check.fix and check.status != PASS:
+            lines.append(f"         fix: {check.fix}")
+    summary = summarize(after)
+    exit_code = 1 if summary["fail"] else 0
+    lines.append("")
+    lines.append(f"{summary['pass']} pass · {summary['warn']} warn · {summary['fail']} fail — exit {exit_code}")
+    lines.append(f"before → after: {_summary_text(before)} → {_summary_text(after)}")
     return "\n".join(lines)

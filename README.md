@@ -4,11 +4,13 @@
 
 **Runtime guardrails for AI coding agents.** One zero-dependency Python CLI that stops the
 three ways an autonomous agent hurts a team: it leaks a secret, it runs a destructive
-command, or it burns a month of budget in one retry loop. v0.5.0 adds `agentguard doctor`
-(one-command diagnosis of hook, Cursor, policy, audit log, CI pin and budgets, with fix
-commands and `--json`), pre-commit hooks (`.pre-commit-hooks.yaml` + `agentguard init
---pre-commit`), and a GitHub Action template pinned to `rhrjgkrwk/agentguard@v0.5.0` that
-runs `agentguard policy validate` when `.agentguard.json` exists.
+command, or it burns a month of budget in one retry loop. v0.6.0 adds `agentguard doctor
+--fix` (auto-repairs WARN checks — Claude hook, Cursor wrap, balanced policy, workflow tag
+pin, pre-commit merge — with `.bak` backups, re-checks and prints before → after; FAILs are
+never overwritten), a `pre_commit` check as the eighth doctor check, and multi-agent
+onboarding: `agentguard init --windsurf`, `--gemini` (standard `mcpServers` wrapping) and
+`--codex` (read-only `[mcp_servers.*]` TOML scan + wrapped snippets), all part of
+`--target all`.
 
 [Source on GitHub](https://github.com/rhrjgkrwk/agentguard) ·
 [Landing page](https://rhrjgkrwk.github.io/agentguard/) ·
@@ -16,23 +18,30 @@ runs `agentguard policy validate` when `.agentguard.json` exists.
 
 ```bash
 # wheel hosted on the project page (no account, no PyPI wait)
-pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.5.0-py3-none-any.whl
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.6.0-py3-none-any.whl
 
-agentguard doctor               # diagnose hook, Cursor, policy, audit log, CI pin, budgets (--json)
+agentguard doctor               # 8 checks: hook, Cursor, policy, audit log, CI pin, pre-commit, budgets (--json)
+agentguard doctor --fix         # auto-repair WARN checks with .bak backups, re-check, before → after (--dry-run)
 agentguard scan . --format md    # full repository audit: grade A-F + findings, paste into a PR/issue
 agentguard scan . --format sarif > agentguard.sarif   # GitHub Code Scanning (Security tab)
 agentguard report --format html --out audit-report.html   # audit/compliance report from the local ledger
 agentguard policy init --preset fintech-kr                # policy presets: balanced|strict|ci-only|fintech-kr
 agentguard init --claude         # writes ~/.agentguard/policy.json + merges the Claude Code hook
 agentguard init --cursor         # wraps every stdio server in .cursor/mcp.json with `agentguard mcp`
-agentguard init --github-action  # writes .github/workflows/agentguard.yml (uses @v0.5.0, mode: scan, summary: true)
+agentguard init --windsurf       # wraps ~/.codeium/windsurf/mcp_config.json (stdio servers)
+agentguard init --gemini         # wraps ~/.gemini/settings.json mcpServers (other settings kept)
+agentguard init --codex          # scans ~/.codex/config.toml [mcp_servers.*], prints wrapped TOML snippets
+agentguard init --github-action  # writes .github/workflows/agentguard.yml (uses @v0.6.0, mode: scan, summary: true)
 agentguard init --pre-commit     # merges agentguard-staged + agentguard-policy into .pre-commit-config.yaml
+agentguard init --target all     # every agent above + GitHub Action + pre-commit in one go
 agentguard demo                  # 8 sample payloads, verdicts in your terminal
 agentguard scan-diff --base main # gate only the lines a pull request adds
 ```
 
-Works with Claude Code (PreToolUse hook), Cursor (`.cursor/mcp.json`), any MCP client (stdio
-proxy), GitHub Actions (`uses: rhrjgkrwk/agentguard@v0.5.0`), pre-commit, and plain shell
+Works with Claude Code (PreToolUse hook), Cursor (`.cursor/mcp.json`), Windsurf
+(`~/.codeium/windsurf/mcp_config.json`), Gemini CLI (`~/.gemini/settings.json`), Codex CLI
+(`~/.codex/config.toml`, read-only scan + wrapped TOML snippets), any MCP client (stdio
+proxy), GitHub Actions (`uses: rhrjgkrwk/agentguard@v0.6.0`), pre-commit, and plain shell
 scripts or CI (exit code 2 on a block).
 
 ---
@@ -50,7 +59,27 @@ written to `~/.agentguard/audit.jsonl`, the GitHub Action failing a pull request
 `scan-diff`, and the live URL. Also at
 [`docs/assets/demo.mp4`](docs/assets/demo.mp4) (1280×720, 30 fps, 47.5 s, 0.7 MB).
 
-## What's new in 0.5.0
+## What's new in 0.6.0
+
+| Feature | What it does |
+| --- | --- |
+| `agentguard doctor --fix` | Auto-repairs the reversible WARN checks: `claude_hook` (`init --claude` merge, `.bak` backup), `cursor_mcp` (`init --cursor` wrap, `.bak`), `policy` (writes `./.agentguard.json` from the `balanced` preset, existing files kept), `workflow` (missing → `init --github-action` template; `@main` or an older tag → replaces `rhrjgkrwk/agentguard@<old>` with `@v0.6.0`, `.bak` backup) and `pre_commit` (`init --pre-commit` safe merge, `.bak`). **FAIL checks (broken JSON, invalid policy, unwritable audit log) are never overwritten** — they are skipped with the reason and a manual command. Re-runs the checks and prints the before → after summary. `--dry-run` plans every fix and writes 0 files; `--json` adds `before`, `after`, `fixes_applied`, `fixes_skipped` |
+| `pre_commit` doctor check | Eighth check: `.pre-commit-config.yaml` references `rhrjgkrwk/agentguard` (lists the hook ids and `rev` found; `WARN` + `agentguard init --pre-commit` when missing). `doctor --pre-commit-path PATH` overrides the file |
+| `agentguard init --windsurf` | Wraps every stdio server in `~/.codeium/windsurf/mcp_config.json` (`--windsurf-path PATH`) as `agentguard mcp -- <cmd> <args...>`; `env`/`cwd` and other keys kept, `.bak` backup, idempotent |
+| `agentguard init --gemini` | Same standard `mcpServers` stdio wrapping for Gemini CLI `~/.gemini/settings.json` (`--gemini-path PATH`); other settings keys (theme, auth, …) preserved, `.bak` backup, idempotent |
+| `agentguard init --codex` | Reads `~/.codex/config.toml` (`--codex-path PATH`) `[mcp_servers.*]` tables using `tomllib` when available (Python 3.11+) or a dependency-free pure-Python line scanner on 3.9/3.10; reports which stdio servers are not wrapped and prints ready-to-paste wrapped TOML snippets. **Never rewrites your TOML** (non-destructive scan) |
+| `--target all` | Now covers Claude Code, Cursor, Windsurf, Gemini CLI, Codex CLI, the GitHub Action and pre-commit |
+
+0.5.0 shipped the environment doctor (`agentguard doctor` — seven checks, `--json`),
+pre-commit hooks (`.pre-commit-hooks.yaml` + `agentguard init --pre-commit`) and the GitHub
+Action template pinned to `rhrjgkrwk/agentguard@v0.5.0` with a `policy validate` step.
+0.4.0 shipped the audit/compliance report (`agentguard report`, single-file dark HTML), four
+policy presets (`balanced`, `strict`, `ci-only`, `fintech-kr`) with `agentguard policy
+validate`, `agentguard init --github-action`, and the v0.4.0 GitHub Action with the
+`$GITHUB_STEP_SUMMARY` grade card — all still here and unchanged.
+
+<details>
+<summary>What was new in 0.5.0</summary>
 
 | Feature | What it does |
 | --- | --- |
@@ -60,10 +89,7 @@ written to `~/.agentguard/audit.jsonl`, the GitHub Action failing a pull request
 | `init --github-action` template | Pinned to the release tag `uses: rhrjgkrwk/agentguard@v0.5.0` (no more `@main` by default) and adds a `Validate .agentguard.json policy` step that runs `agentguard policy validate .agentguard.json` automatically when the repository carries a committed policy file |
 | `reposcan` markdown next steps | The generated audit report / PR summary now point at the pinned `uses: rhrjgkrwk/agentguard@v0.5.0` action |
 
-0.4.0 shipped the audit/compliance report (`agentguard report`, single-file dark HTML), four
-policy presets (`balanced`, `strict`, `ci-only`, `fintech-kr`) with `agentguard policy
-validate`, `agentguard init --github-action`, and the v0.4.0 GitHub Action with the
-`$GITHUB_STEP_SUMMARY` grade card — all still here and unchanged.
+</details>
 
 <details>
 <summary>What was new in 0.4.0</summary>
@@ -105,16 +131,16 @@ Every decision lands in `~/.agentguard/audit.jsonl`. No account, no network call
 pip install git+https://github.com/rhrjgkrwk/agentguard.git
 
 # from the hosted wheel (works today)
-pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.5.0-py3-none-any.whl
+pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.6.0-py3-none-any.whl
 
 # inside a virtualenv
-pip install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.5.0-py3-none-any.whl
+pip install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.6.0-py3-none-any.whl
 ```
 
 Repository: [github.com/rhrjgkrwk/agentguard](https://github.com/rhrjgkrwk/agentguard) ·
 Landing page: [rhrjgkrwk.github.io/agentguard](https://rhrjgkrwk.github.io/agentguard/)
 
-Python 3.9+. No runtime dependencies (95 KB wheel). From a checkout: `pip install -e .`
+Python 3.9+. No runtime dependencies (106 KB wheel). From a checkout: `pip install -e .`
 
 `pipx install agentguard` / `pip install agentguard` from PyPI lands with the next release;
 until then use the wheel URL above so the command you copy actually exists. `server.json`
@@ -181,6 +207,38 @@ Cursor's `mcpServers` entries are rewritten to run behind the guard proxy, keepi
 * A missing file is created with an empty `mcpServers` object plus the wrapping hint; see
   [`examples/cursor-mcp.json`](examples/cursor-mcp.json).
 
+### Windsurf, Gemini CLI and Codex CLI (new in 0.6.0)
+
+```bash
+agentguard init --windsurf               # ~/.codeium/windsurf/mcp_config.json
+agentguard init --gemini                 # ~/.gemini/settings.json (Gemini CLI)
+agentguard init --codex                  # ~/.codex/config.toml — read-only scan + wrapped snippets
+agentguard init --windsurf-path ~/dotfiles/windsurf.json
+agentguard init --gemini-path ~/.gemini/settings.json
+agentguard init --codex-path ~/.codex/config.toml
+agentguard init --target all             # every agent + GitHub Action + pre-commit
+```
+
+* **Windsurf / Gemini CLI** use the same standard `mcpServers` stdio schema as Cursor, so the
+  same safe merge applies: every stdio server becomes `agentguard mcp -- <cmd> <args...>`,
+  `env`/`cwd` and unrelated top-level keys (theme, auth, …) stay, the original is backed up
+  to `<file>.bak`, remote/url-only servers are left alone, and a second run is a no-op.
+* **Codex CLI** keeps its MCP servers in TOML (`~/.codex/config.toml`, `[mcp_servers.<name>]`).
+  Rewriting hand-edited TOML is risky, so `init --codex` is a **non-destructive scan**: it
+  parses the file with `tomllib` when available (Python 3.11+) or a dependency-free
+  pure-Python line scanner on 3.9/3.10, lists the unwrapped stdio servers, and prints a
+  ready-to-paste snippet for each (an already-wrapped `agentguard mcp -- …` entry is
+  recognised; `env`/`cwd` sub-tables stay in your file):
+
+  ```toml
+  [mcp_servers.github]
+  command = "agentguard"
+  args = ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"]
+  ```
+
+  No file is created or modified (no `.bak` either), and a missing file only prints an
+  example snippet.
+
 ## Whole-repository audit: `agentguard scan [PATH]`
 
 ```bash
@@ -194,7 +252,7 @@ agentguard scan . --baseline .agentguard-baseline.json         # then fail only 
 ```
 
 ```
-AgentGuard 0.5.0 · repository scan
+AgentGuard 0.6.0 · repository scan
 root: . · 4 files scanned · 3 skipped (excluded-dir 2, gitignore 1) · 6 lines · 2 ms
 GRADE C (60/100) · BLOCK · 2 finding(s) (2 block, 0 warn) · exit 2
   BLOCK src/config.py:1  [secret.aws_access_key_id] critical/block  AKIA…MPLE  AWS access key ID
@@ -228,12 +286,12 @@ GRADE C (60/100) · BLOCK · 2 finding(s) (2 block, 0 warn) · exit 2
 agentguard init --github-action               # writes ./.github/workflows/agentguard.yml
 agentguard init --github-action --dry-run     # prints the template, writes nothing
 agentguard init --github-action --workflow-path ci/guard.yml
-agentguard init --target all                  # Claude Code + Cursor + GitHub Action in one go
+agentguard init --target all                  # Claude Code + Cursor + Windsurf + Gemini CLI + Codex CLI + GitHub Action + pre-commit
 agentguard init --policy --preset fintech-kr  # committable project policy from a preset
 ```
 
 * The template runs on `pull_request` and `push`, checks out with `fetch-depth: 0`, calls
-  `uses: rhrjgkrwk/agentguard@v0.5.0` (the release tag, not `@main`) with `mode: scan` and
+  `uses: rhrjgkrwk/agentguard@v0.6.0` (the release tag, not `@main`) with `mode: scan` and
   `summary: 'true'`, leaves commented lines for `baseline: .agentguard-baseline.json` and
   `sarif-output: agentguard.sarif`, and adds a `Validate .agentguard.json policy` step that
   runs `agentguard policy validate .agentguard.json` whenever the repository carries a
@@ -244,29 +302,48 @@ agentguard init --policy --preset fintech-kr  # committable project policy from 
   replacing it.
 * `--dry-run` prints the template and writes zero files.
 
-## Environment doctor: `agentguard doctor`
+## Environment doctor: `agentguard doctor` and `doctor --fix`
 
 ```bash
-agentguard doctor                              # 7 checks, [PASS]/[WARN]/[FAIL] + fix command
+agentguard doctor                              # 8 checks, [PASS]/[WARN]/[FAIL] + fix command
+agentguard doctor --fix                        # repair WARN checks (.bak backups), re-check, before → after
+agentguard doctor --fix --dry-run              # plan the fixes, write 0 files
+agentguard doctor --fix --json                 # + before, after, fixes_applied, fixes_skipped
 agentguard doctor --json                       # machine-readable: ok, exit_code, summary, checks[]
 agentguard doctor --settings-path ~/.claude/settings.json
 agentguard doctor --cursor-path .cursor/mcp.json --workflow-path .github/workflows/agentguard.yml
-agentguard doctor --policy-path .agentguard.json
+agentguard doctor --policy-path .agentguard.json --pre-commit-path .pre-commit-config.yaml
 ```
 
 ```
-AgentGuard 0.5.0 · doctor
-  [PASS] AgentGuard & Python — AgentGuard 0.5.0 · rules.json 0.5.0 · Python 3.12.3
+AgentGuard 0.6.0 · doctor
+  [PASS] AgentGuard & Python — AgentGuard 0.6.0 · rules.json 0.6.0 · Python 3.12.3
   [PASS] Claude Code hook — PreToolUse hook installed in ~/.claude/settings.json (1 AgentGuard entry, 1 PreToolUse entries)
   [WARN] Cursor MCP config — .cursor/mcp.json: 0 wrapped · 1 stdio server(s) not wrapped: github
          fix: agentguard init --cursor
   [PASS] Policy file — .agentguard.json valid (20 override(s), 0 disabled, 1 extra detector(s))
   [PASS] Audit log — ~/.agentguard/audit.jsonl writable · 128 event(s)
   [WARN] GitHub Actions workflow — .github/workflows/agentguard.yml uses rhrjgkrwk/agentguard@main — pin a release tag for reproducible CI · policy validate step: yes
-         fix: replace @main with @v0.5.0 (uses: rhrjgkrwk/agentguard@v0.5.0)
+         fix: replace @main with @v0.6.0 (uses: rhrjgkrwk/agentguard@v0.6.0)
+  [PASS] pre-commit config — .pre-commit-config.yaml references rhrjgkrwk/agentguard (hooks: agentguard-staged, agentguard-policy · rev: v0.6.0)
   [PASS] SpendGuard budgets — session $2.00 · daily $10.00 · warn at 75% (.agentguard.json)
 
-5 pass · 2 warn · 0 fail — exit 0
+6 pass · 2 warn · 0 fail — exit 0
+```
+
+```
+$ agentguard doctor --fix
+AgentGuard 0.6.0 · doctor --fix
+before: 4 pass · 4 warn · 0 fail
+fixes applied (4):
+  [ok]   claude_hook: merged PreToolUse hook into ~/.claude/settings.json (1 added · 1 existing entries kept) · backup: settings.json.bak
+  [ok]   policy: wrote balanced preset policy to .agentguard.json
+  [ok]   workflow: wrote workflow .github/workflows/agentguard.yml (uses: rhrjgkrwk/agentguard@v0.6.0 · mode: scan · summary: true)
+  [ok]   pre_commit: merged agentguard-staged + agentguard-policy hooks into .pre-commit-config.yaml · backup: .pre-commit-config.yaml.bak
+after:
+  ...
+8 pass · 0 warn · 0 fail — exit 0
+before → after: 4 pass · 4 warn · 0 fail → 8 pass · 0 warn · 0 fail
 ```
 
 | Check (`id`) | PASS when | Typical fix |
@@ -277,13 +354,31 @@ AgentGuard 0.5.0 · doctor
 | `policy` | `./.agentguard.json` or `~/.agentguard/policy.json` exists and passes `policy validate` (FAIL when it exists but is invalid) | `agentguard policy init --preset balanced` / `agentguard policy validate <path>` |
 | `audit_log` | `~/.agentguard/audit.jsonl` is writable (or creatable) and reports the event count | `chmod u+w ~/.agentguard/audit.jsonl` |
 | `workflow` | `.github/workflows/agentguard.yml` exists with a `rhrjgkrwk/agentguard@v<current>` tag pin | `agentguard init --github-action` / bump the tag |
+| `pre_commit` | `.pre-commit-config.yaml` references `rhrjgkrwk/agentguard` (shows hook ids + `rev`) | `agentguard init --pre-commit` |
 | `spend_budget` | effective `session_usd` and `daily_usd` are > 0 | `agentguard spend budget --session 2 --daily 10` |
 
-Exit code is **0** when no check FAILs and **1** when at least one does (invalid JSON in
+exit code is **0** when no check FAILs and **1** when at least one does (invalid JSON in
 the Claude settings / `.cursor/mcp.json`, a policy that fails validation, an unwritable
-audit log). Missing optional pieces (no hook yet, no policy file, no workflow) are `WARN`
-with the exact command to fix them. `--json` prints
+audit log). Missing optional pieces (no hook yet, no policy file, no workflow, no
+pre-commit config) are `WARN` with the exact command to fix them. `--json` prints
 `{tool, version, python, ok, exit_code, summary: {pass, warn, fail}, checks: [{id, title, status, detail, fix}]}`.
+
+**`--fix`** applies only the reversible WARN fixes and never touches a FAIL:
+
+| WARN check | What `--fix` does |
+| --- | --- |
+| `claude_hook` | merges the `PreToolUse` hook via `init --claude` merge (`.bak` backup, idempotent) |
+| `cursor_mcp` | wraps stdio servers via `init --cursor` (`.bak` backup, idempotent) |
+| `policy` | writes `./.agentguard.json` from the `balanced` preset (an existing file is never overwritten) |
+| `workflow` | missing → `init --github-action` template; `@main` or an older tag → replaces `rhrjgkrwk/agentguard@<old>` with `@v0.6.0` (`.bak` backup) |
+| `pre_commit` | merges the AgentGuard hooks via `init --pre-commit` (`.bak` backup, idempotent) |
+
+FAIL checks (broken JSON, invalid policy, unwritable log) and WARN checks without an
+automatic fix (`version`, `spend_budget`, a foreign workflow without the action) are listed
+under `fixes_skipped` with the reason and the manual command. After applying, the checks are
+re-run and the output ends with `before → after: …` (and `before` / `after` objects in
+`--json`, alongside `fixes_applied` and `fixes_skipped`). `--dry-run` reports every fix as
+`would-apply` and writes zero files.
 
 ## pre-commit hooks: `.pre-commit-hooks.yaml` + `agentguard init --pre-commit`
 
@@ -292,7 +387,7 @@ agentguard init --pre-commit                 # merge into ./.pre-commit-config.y
 agentguard init --pre-commit --dry-run       # print the block that would be added, write nothing
 agentguard init --pre-commit --pre-commit-path tools/pre-commit.yaml
 agentguard init --target pre-commit          # pre-commit only
-agentguard init --target all                 # Claude Code + Cursor + GitHub Action + pre-commit
+agentguard init --target all                 # Claude Code + Cursor + Windsurf + Gemini CLI + Codex CLI + GitHub Action + pre-commit
 ```
 
 The repository root ships a standard [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml):
@@ -307,7 +402,7 @@ The repository root ships a standard [`.pre-commit-hooks.yaml`](.pre-commit-hook
 ```yaml
 repos:
   - repo: https://github.com/rhrjgkrwk/agentguard
-    rev: v0.5.0
+    rev: v0.6.0
     hooks:
       - id: agentguard-staged
       - id: agentguard-policy
@@ -335,7 +430,7 @@ agentguard report --log ./other-audit.jsonl --since all
 ```
 
 ```
-AgentGuard 0.5.0 · audit report
+AgentGuard 0.6.0 · audit report
 log: ~/.agentguard/audit.jsonl · window: last 30d (from 2026-11-20) · generated 2026-12-20T22:10:00+09:00
 events 128 · block 9 · warn 21 · allow 98
 
@@ -443,7 +538,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: rhrjgkrwk/agentguard@v0.5.0
+      - uses: rhrjgkrwk/agentguard@v0.6.0
         with:
           mode: scan                  # or diff (default, added PR lines only)
           scan-path: .
@@ -457,7 +552,7 @@ jobs:
         run: agentguard policy validate .agentguard.json
 ```
 
-`action.yml` at the repository root is a composite action (v0.5.0, every 0.2.0 input kept):
+`action.yml` at the repository root is a composite action (v0.6.0, every 0.2.0 input kept):
 
 * installs Python (`actions/setup-python`), then installs the CLI from the action's own
   pinned commit (`pip install ${{ github.action_path }}`),
@@ -647,22 +742,22 @@ src/agentguard/
   cost.py          pricing table + SpendGuard circuit breaker
   ledger.py        append-only audit.jsonl (0600, 8MB rotation)
   hook.py          Claude Code PreToolUse adapter
-  onboarding.py    init: Claude settings.json hook merge + Cursor mcp.json wrapping + GitHub workflow + pre-commit merge
+  onboarding.py    init: Claude hook merge + Cursor/Windsurf/Gemini mcp.json wrapping + Codex TOML scan + GitHub workflow + pre-commit merge
   diffscan.py      scan-diff: unified diff parser + added-line scanner + git driver
   reposcan.py      scan: repo walker (.gitignore), grading, SARIF 2.1.0, markdown, baseline
   report.py        report: audit/compliance report (text, markdown, single-file dark HTML, JSON)
   presets.py       policy presets (balanced, strict, ci-only, fintech-kr) + validation
-  doctor.py        doctor: one-command environment diagnosis (PASS/WARN/FAIL + fix, --json)
+  doctor.py        doctor: 8-check environment diagnosis + --fix auto-repair (before → after, --dry-run, --json)
   mcp_proxy.py     JSON-RPC stdio proxy with redaction and budget
   cli.py           command line surface
   data/rules.json  the rules (single source of truth)
-action.yml         composite GitHub Action (referenced as uses: rhrjgkrwk/agentguard@v0.5.0)
+action.yml         composite GitHub Action (referenced as uses: rhrjgkrwk/agentguard@v0.6.0)
 .pre-commit-hooks.yaml  pre-commit hook definitions (agentguard-staged, agentguard-policy)
 server.json        MCP Registry metadata draft (io.github.rhrjgkrwk/agentguard)
 docs/              GitHub Pages landing page + demo video + interactive rule tester
 examples/          ready-to-paste configs (action, Cursor mcp.json, policies, hook payload)
 scripts/           build_site.py, verify_site_engine.py, make_demo_video.py
-tests/             518 tests (pytest)
+tests/             537 tests (pytest)
 ```
 
 ## Limitations (honest list)

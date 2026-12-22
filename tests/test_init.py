@@ -296,6 +296,7 @@ def test_cursor_path_flag_implies_cursor(tmp_path, monkeypatch, capsys):
 
 def test_init_target_all_configures_claude_and_cursor(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     claude_dir = tmp_path / "claude-config"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
     mcp = tmp_path / ".cursor" / "mcp.json"
@@ -354,7 +355,7 @@ def test_github_action_writes_workflow_with_scan_and_summary(tmp_path, monkeypat
     workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
     assert workflow.exists()
     text = workflow.read_text(encoding="utf-8")
-    assert "uses: rhrjgkrwk/agentguard@v0.5.0" in text
+    assert "uses: rhrjgkrwk/agentguard@v0.6.0" in text
     assert "uses: rhrjgkrwk/agentguard@main" not in text  # pinned to the release tag, not @main
     assert "agentguard policy validate .agentguard.json" in text
     assert "if [ -f .agentguard.json ]" in text
@@ -396,7 +397,7 @@ def test_github_action_dry_run_writes_nothing(tmp_path, monkeypatch, capsys):
     assert code == 0
     assert "dry run" in out.lower()
     assert "would create" in out
-    assert "rhrjgkrwk/agentguard@v0.5.0" in out
+    assert "rhrjgkrwk/agentguard@v0.6.0" in out
     assert "agentguard policy validate .agentguard.json" in out
     assert "summary: 'true'" in out
     assert not (tmp_path / ".github").exists()
@@ -421,7 +422,7 @@ def test_github_action_keeps_foreign_workflow_and_force_backs_up(tmp_path, monke
     backup = workflow.with_suffix(".yml.bak")
     assert backup.exists()
     assert backup.read_text(encoding="utf-8") == original
-    assert "uses: rhrjgkrwk/agentguard@v0.5.0" in workflow.read_text(encoding="utf-8")
+    assert "uses: rhrjgkrwk/agentguard@v0.6.0" in workflow.read_text(encoding="utf-8")
 
 
 def test_workflow_path_flag_implies_github_action(tmp_path, monkeypatch, capsys):
@@ -430,7 +431,7 @@ def test_workflow_path_flag_implies_github_action(tmp_path, monkeypatch, capsys)
     code, out, _ = run(["init", "--workflow-path", str(custom)], capsys)
     assert code == 0
     assert custom.exists()
-    assert "uses: rhrjgkrwk/agentguard@v0.5.0" in custom.read_text(encoding="utf-8")
+    assert "uses: rhrjgkrwk/agentguard@v0.6.0" in custom.read_text(encoding="utf-8")
     assert not (tmp_path / ".github").exists()
 
 
@@ -447,6 +448,7 @@ def test_target_github_action_only_does_not_touch_claude_or_cursor(tmp_path, mon
 
 def test_target_all_includes_github_action(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     claude_dir = tmp_path / "claude-config"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
     mcp = tmp_path / ".cursor" / "mcp.json"
@@ -483,7 +485,7 @@ def test_pre_commit_creates_config_with_hooks(tmp_path, monkeypatch, capsys):
     assert config.exists()
     text = config.read_text(encoding="utf-8")
     assert "repo: https://github.com/rhrjgkrwk/agentguard" in text
-    assert "rev: v0.5.0" in text
+    assert "rev: v0.6.0" in text
     assert "- id: agentguard-staged" in text
     assert "- id: agentguard-policy" in text
     assert "pre-commit config created" in out
@@ -516,7 +518,7 @@ def test_pre_commit_merges_into_existing_repos_keeps_backup_and_is_idempotent(tm
     assert "default_language_version:\n  python: python3.12\n" in text
     # the AgentGuard block sits inside repos:, before the next top-level key
     assert text.index("agentguard-staged") < text.index("default_language_version")
-    assert "rev: v0.5.0" in text
+    assert "rev: v0.6.0" in text
     backup = config.with_suffix(".yaml.bak")
     assert backup.exists()
     assert backup.read_text(encoding="utf-8") == original
@@ -544,7 +546,7 @@ def test_pre_commit_dry_run_writes_nothing(tmp_path, monkeypatch, capsys):
     assert code == 0
     assert "would create" in out
     assert "agentguard-staged, agentguard-policy" in out
-    assert "rev: v0.5.0" in out
+    assert "rev: v0.6.0" in out
     assert not config.exists()
     assert not (tmp_path / ".agentguard.json").exists()
 
@@ -612,6 +614,7 @@ def test_target_pre_commit_only_does_not_touch_other_targets(tmp_path, monkeypat
 
 def test_target_all_includes_pre_commit(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     code, out, _ = run(["init", "--target", "all"], capsys)
     assert code == 0
@@ -645,3 +648,256 @@ def test_repo_ships_pre_commit_hooks_definition():
     assert by_id["agentguard-policy"]["entry"] == "agentguard policy validate"
     assert by_id["agentguard-policy"]["language"] == "python"
     assert by_id["agentguard-policy"]["files"] == r"^\.agentguard\.json$"
+
+
+# ---------------------------------------------------------------------------
+# Windsurf / Gemini CLI / Codex CLI onboarding
+def test_windsurf_wraps_servers_preserves_env_backup_and_is_idempotent(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "windsurf" / "mcp_config.json"
+    config.parent.mkdir(parents=True)
+    original = {
+        "theme": "dark",
+        "mcpServers": {
+            "github": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-github"],
+                "env": {"GITHUB_TOKEN": "${env:GITHUB_TOKEN}"},
+            },
+            "remote": {"url": "https://example.com/mcp"},
+        },
+    }
+    config.write_text(json.dumps(original), encoding="utf-8")
+
+    code, out, _ = run(["init", "--windsurf-path", str(config)], capsys)
+    assert code == 0
+    assert "Windsurf MCP config updated" in out
+    assert "wrapped: github" in out
+    assert "agentguard mcp -- <command>" in out
+    data = json.loads(config.read_text(encoding="utf-8"))
+    assert data["theme"] == "dark"
+    assert data["mcpServers"]["github"]["command"] == "agentguard"
+    assert data["mcpServers"]["github"]["args"] == [
+        "mcp",
+        "--",
+        "npx",
+        "-y",
+        "@modelcontextprotocol/server-github",
+    ]
+    assert data["mcpServers"]["github"]["env"] == {"GITHUB_TOKEN": "${env:GITHUB_TOKEN}"}
+    assert data["mcpServers"]["remote"] == {"url": "https://example.com/mcp"}
+    backup = config.with_suffix(".json.bak")
+    assert json.loads(backup.read_text(encoding="utf-8")) == original
+
+    snapshot = config.read_text(encoding="utf-8")
+    code, out, _ = run(["init", "--windsurf-path", str(config)], capsys)
+    assert code == 0
+    assert "already guarded" in out
+    assert config.read_text(encoding="utf-8") == snapshot
+
+
+def test_windsurf_default_path_uses_codeium_home(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    default = home / ".codeium" / "windsurf" / "mcp_config.json"
+    default.parent.mkdir(parents=True)
+    default.write_text(json.dumps({"mcpServers": {"s": {"command": "node", "args": ["srv.js"]}}}), encoding="utf-8")
+    code, out, _ = run(["init", "--windsurf"], capsys)
+    assert code == 0
+    data = json.loads(default.read_text(encoding="utf-8"))
+    assert data["mcpServers"]["s"]["command"] == "agentguard"
+    assert data["mcpServers"]["s"]["args"] == ["mcp", "--", "node", "srv.js"]
+
+
+def test_gemini_wraps_servers_preserves_settings_and_dry_run_writes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    settings = tmp_path / "gemini" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    original = {
+        "theme": "Dracula",
+        "selectedAuthType": "oauth-personal",
+        "mcpServers": {"fs": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"], "cwd": "/tmp"}},
+    }
+    settings.write_text(json.dumps(original), encoding="utf-8")
+
+    code, out, _ = run(["init", "--gemini-path", str(settings), "--dry-run"], capsys)
+    assert code == 0
+    assert "would update" in out
+    assert "wrap 1 server(s)" in out
+    assert settings.read_text(encoding="utf-8") == json.dumps(original)
+    assert not settings.with_suffix(".json.bak").exists()
+
+    code, out, _ = run(["init", "--gemini-path", str(settings)], capsys)
+    assert code == 0
+    assert "Gemini CLI MCP config updated" in out
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    assert data["theme"] == "Dracula"
+    assert data["selectedAuthType"] == "oauth-personal"
+    assert data["mcpServers"]["fs"]["command"] == "agentguard"
+    assert data["mcpServers"]["fs"]["args"] == [
+        "mcp",
+        "--",
+        "npx",
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "/tmp",
+    ]
+    assert data["mcpServers"]["fs"]["cwd"] == "/tmp"
+    assert json.loads(settings.with_suffix(".json.bak").read_text(encoding="utf-8")) == original
+
+    snapshot = settings.read_text(encoding="utf-8")
+    code, out, _ = run(["init", "--gemini-path", str(settings)], capsys)
+    assert code == 0
+    assert "already guarded" in out
+    assert settings.read_text(encoding="utf-8") == snapshot
+
+
+def test_gemini_default_path_uses_dot_gemini_settings(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    default = home / ".gemini" / "settings.json"
+    default.parent.mkdir(parents=True)
+    default.write_text(json.dumps({"theme": "GitHub", "mcpServers": {"s": {"command": "uvx", "args": ["tool"]}}}), encoding="utf-8")
+    code, out, _ = run(["init", "--gemini"], capsys)
+    assert code == 0
+    data = json.loads(default.read_text(encoding="utf-8"))
+    assert data["theme"] == "GitHub"
+    assert data["mcpServers"]["s"]["command"] == "agentguard"
+
+
+CODEX_FIXTURE = '''# Codex CLI config
+model = "gpt-5-codex"
+
+[mcp_servers.github]
+command = "npx"
+args = [
+  "-y",
+  "@modelcontextprotocol/server-github",
+]
+
+[mcp_servers.github.env]
+GITHUB_TOKEN = "env"
+
+[mcp_servers.files]
+command = "agentguard"
+args = ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+
+[mcp_servers.remote]
+url = "https://example.com/mcp"
+
+[profiles.default]
+model = "gpt-5-codex"
+'''
+
+
+def test_codex_scan_reports_unwrapped_servers_and_prints_snippets_without_touching_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "codex" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(CODEX_FIXTURE, encoding="utf-8")
+
+    code, out, _ = run(["init", "--codex-path", str(config)], capsys)
+    assert code == 0
+    assert "1 wrapped · 1 stdio server(s) not wrapped: github" in out
+    assert 'command = "agentguard"' in out
+    assert 'args = ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"]' in out
+    assert "[mcp_servers.github]" in out
+    assert "no files were modified" in out
+    assert config.read_text(encoding="utf-8") == CODEX_FIXTURE
+    assert not config.with_suffix(".toml.bak").exists()
+
+
+def test_codex_scan_dry_run_writes_nothing_and_all_wrapped_is_keep(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "codex" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(CODEX_FIXTURE, encoding="utf-8")
+    code, out, _ = run(["init", "--codex-path", str(config), "--dry-run"], capsys)
+    assert code == 0
+    assert "dry run" in out.lower()
+    assert config.read_text(encoding="utf-8") == CODEX_FIXTURE
+
+    wrapped_only = (
+        "[mcp_servers.files]\n"
+        'command = "agentguard"\n'
+        'args = ["mcp", "--", "npx", "-y", "srv"]\n'
+    )
+    config.write_text(wrapped_only, encoding="utf-8")
+    code, out, _ = run(["init", "--codex-path", str(config)], capsys)
+    assert code == 0
+    assert "Codex CLI config already guarded" in out
+    assert config.read_text(encoding="utf-8") == wrapped_only
+
+
+def test_codex_missing_config_prints_example_snippet_and_creates_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    code, out, _ = run(["init", "--codex"], capsys)
+    assert code == 0
+    assert "no Codex CLI config" in out
+    assert '[mcp_servers.<name>]' in out
+    assert 'args = ["mcp", "--", "<server-command>", "<args...>"]' in out
+    assert not (home / ".codex").exists()
+
+
+def test_codex_scanner_and_tomllib_agree(tmp_path):
+    from agentguard.onboarding import scan_codex_config
+
+    config = tmp_path / "config.toml"
+    config.write_text(CODEX_FIXTURE, encoding="utf-8")
+    scanned = scan_codex_config(config, force_scanner=True)
+    assert scanned.exists and scanned.parse_error is None
+    by_name = {server.name: server for server in scanned.servers}
+    assert set(by_name) == {"github", "files", "remote"}
+    assert by_name["github"].command == "npx"
+    assert by_name["github"].args == ["-y", "@modelcontextprotocol/server-github"]
+    assert by_name["github"].wrapped is False
+    assert by_name["files"].wrapped is True
+    assert by_name["remote"].is_stdio is False
+    assert [server.name for server in scanned.unwrapped] == ["github"]
+
+    default = scan_codex_config(config)
+    assert [(s.name, s.command, s.args, s.wrapped) for s in default.servers] == [
+        (s.name, s.command, s.args, s.wrapped) for s in scanned.servers
+    ]
+
+
+def test_codex_invalid_toml_is_reported_and_left_untouched(tmp_path, monkeypatch, capsys):
+    import agentguard.onboarding as onboarding
+
+    if onboarding._tomllib is None:
+        pytest.skip("tomllib is only present on Python 3.11+")
+    config = tmp_path / "config.toml"
+    config.write_text("[mcp_servers.github\ncommand = ", encoding="utf-8")
+    code, out, _ = run(["init", "--codex-path", str(config)], capsys)
+    assert code == 0
+    assert "was not parsed" in out
+    assert "left untouched" in out
+    assert config.read_text(encoding="utf-8") == "[mcp_servers.github\ncommand = "
+
+
+def test_target_all_includes_windsurf_gemini_and_codex(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    windsurf = home / ".codeium" / "windsurf" / "mcp_config.json"
+    windsurf.parent.mkdir(parents=True)
+    windsurf.write_text(json.dumps({"mcpServers": {"w": {"command": "node", "args": ["w.js"]}}}), encoding="utf-8")
+    gemini = home / ".gemini" / "settings.json"
+    gemini.parent.mkdir(parents=True)
+    gemini.write_text(json.dumps({"theme": "x", "mcpServers": {"g": {"command": "node", "args": ["g.js"]}}}), encoding="utf-8")
+    codex = home / ".codex" / "config.toml"
+    codex.parent.mkdir(parents=True)
+    codex.write_text(CODEX_FIXTURE, encoding="utf-8")
+
+    code, out, _ = run(["init", "--target", "all"], capsys)
+    assert code == 0
+    assert json.loads(windsurf.read_text(encoding="utf-8"))["mcpServers"]["w"]["command"] == "agentguard"
+    assert json.loads(gemini.read_text(encoding="utf-8"))["mcpServers"]["g"]["command"] == "agentguard"
+    assert json.loads(gemini.read_text(encoding="utf-8"))["theme"] == "x"
+    assert "not wrapped: github" in out
+    assert codex.read_text(encoding="utf-8") == CODEX_FIXTURE

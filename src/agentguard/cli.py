@@ -26,15 +26,21 @@ from .onboarding import (
     PROJECT_POLICY_NAME,
     claude_hook_entry,
     claude_hook_snippet,
+    codex_example_snippet,
+    codex_wrapped_snippet,
     default_claude_settings_path,
+    default_codex_config_path,
     default_cursor_mcp_path,
+    default_gemini_settings_path,
     default_pre_commit_path,
+    default_windsurf_mcp_path,
     default_workflow_path,
     github_workflow_template,
     merge_claude_hook,
     merge_cursor_mcp,
     merge_pre_commit_config,
     pre_commit_hooks_block,
+    scan_codex_config,
     write_github_workflow,
 )
 from .policy import Policy, template_policy
@@ -456,26 +462,71 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return proxy.run(args.server_argv)
 
 
+def _mcp_json_merge_lines(report: Any, agent: str, config_label: str) -> List[str]:
+    """Render the init output for an ``mcpServers`` JSON config (Windsurf, Gemini CLI)."""
+    lines: List[str] = []
+    for note in report.notes:
+        lines.append(f"  [note]  {note}")
+    wrapped_names = ", ".join(report.wrapped) if report.wrapped else "none"
+    if report.action == "unchanged":
+        lines.append(
+            f"  [keep]  {agent} MCP config already guarded: {report.path} "
+            f"({len(report.already_wrapped)} wrapped server(s) · {report.kept_entries} server(s) kept)"
+        )
+    elif report.action in ("created", "updated"):
+        backup_note = f" · backup: {report.backup}" if report.backup else ""
+        lines.append(
+            f"  [ok]    {agent} MCP config {report.action}: {report.path} "
+            f"({len(report.wrapped)} wrapped, {len(report.already_wrapped)} already · "
+            f"{report.kept_entries} server(s) kept{backup_note})"
+        )
+        if report.wrapped:
+            lines.append(f"          wrapped: {wrapped_names}")
+    else:
+        verb = "create" if report.action == "would-create" else "update"
+        backup_note = f" · backup → {report.backup}" if report.backup else ""
+        lines.append(
+            f"  [plan]    would {verb} {report.path}: wrap {len(report.wrapped)} server(s) "
+            f"({len(report.already_wrapped)} already wrapped · {report.kept_entries} kept{backup_note})"
+        )
+    if report.action in ("created", "would-create"):
+        lines.append(f"\n  {config_label}:")
+        for snippet_line in json.dumps(report.data, indent=2).splitlines():
+            lines.append("    " + snippet_line)
+    if report.action != "unchanged":
+        lines.append(
+            "  [note]  every stdio server runs through the guard proxy: "
+            "agentguard mcp -- <command> <args...> (env and other keys kept)"
+        )
+    return lines
+
+
 def cmd_init(args: argparse.Namespace) -> int:
-    """One-command onboarding: starter policy, project policy, Claude Code hook, Cursor MCP config, GitHub Action, pre-commit."""
+    """One-command onboarding: starter policy, project policy, hooks and MCP configs for every major AI coding agent."""
     dry_run = bool(getattr(args, "dry_run", False))
     explicit_settings = getattr(args, "settings_path", None) or getattr(args, "claude_settings", None)
     explicit_cursor = getattr(args, "cursor_path", None)
     explicit_workflow = getattr(args, "workflow_path", None)
     explicit_pre_commit = getattr(args, "pre_commit_path", None)
+    explicit_windsurf = getattr(args, "windsurf_path", None)
+    explicit_gemini = getattr(args, "gemini_path", None)
+    explicit_codex = getattr(args, "codex_path", None)
 
+    all_targets = ("claude", "cursor", "windsurf", "gemini", "codex", "github-action", "pre-commit")
     targets = set()
     target_arg = getattr(args, "target", None)
     if target_arg:
-        targets.update(
-            ("claude", "cursor", "github-action", "pre-commit")
-            if target_arg == "all"
-            else (target_arg,)
-        )
+        targets.update(all_targets if target_arg == "all" else (target_arg,))
     if getattr(args, "claude", False) or explicit_settings:
         targets.add("claude")
     if getattr(args, "cursor", False) or explicit_cursor:
         targets.add("cursor")
+    if getattr(args, "windsurf", False) or explicit_windsurf:
+        targets.add("windsurf")
+    if getattr(args, "gemini", False) or explicit_gemini:
+        targets.add("gemini")
+    if getattr(args, "codex", False) or explicit_codex:
+        targets.add("codex")
     if getattr(args, "github_action", False) or explicit_workflow:
         targets.add("github-action")
     if getattr(args, "pre_commit", False) or explicit_pre_commit:
@@ -483,6 +534,9 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     claude_requested = "claude" in targets
     cursor_requested = "cursor" in targets
+    windsurf_requested = "windsurf" in targets
+    gemini_requested = "gemini" in targets
+    codex_requested = "codex" in targets
     workflow_requested = "github-action" in targets
     pre_commit_requested = "pre-commit" in targets
     settings_path: Optional[Path] = None
@@ -491,6 +545,15 @@ def cmd_init(args: argparse.Namespace) -> int:
     cursor_path: Optional[Path] = None
     if cursor_requested:
         cursor_path = Path(explicit_cursor).expanduser() if explicit_cursor else default_cursor_mcp_path()
+    windsurf_path: Optional[Path] = None
+    if windsurf_requested:
+        windsurf_path = Path(explicit_windsurf).expanduser() if explicit_windsurf else default_windsurf_mcp_path()
+    gemini_path: Optional[Path] = None
+    if gemini_requested:
+        gemini_path = Path(explicit_gemini).expanduser() if explicit_gemini else default_gemini_settings_path()
+    codex_path: Optional[Path] = None
+    if codex_requested:
+        codex_path = Path(explicit_codex).expanduser() if explicit_codex else default_codex_config_path()
     workflow_path: Optional[Path] = None
     if workflow_requested:
         workflow_path = Path(explicit_workflow).expanduser() if explicit_workflow else default_workflow_path()
@@ -664,18 +727,74 @@ def cmd_init(args: argparse.Namespace) -> int:
             for snippet_line in pre_commit_hooks_block().splitlines():
                 lines.append("    " + snippet_line)
 
+    # 7) Windsurf MCP config (~/.codeium/windsurf/mcp_config.json) --------
+    if windsurf_path is not None:
+        ws_report = merge_cursor_mcp(windsurf_path, dry_run=dry_run, label="Windsurf")
+        lines.extend(_mcp_json_merge_lines(ws_report, "Windsurf", "mcp_config.json"))
+
+    # 8) Gemini CLI settings (~/.gemini/settings.json) --------------------
+    if gemini_path is not None:
+        gm_report = merge_cursor_mcp(gemini_path, dry_run=dry_run, label="Gemini")
+        lines.extend(_mcp_json_merge_lines(gm_report, "Gemini CLI", ".gemini/settings.json"))
+
+    # 9) Codex CLI config (~/.codex/config.toml) — read-only scan --------
+    if codex_path is not None:
+        scan = scan_codex_config(codex_path)
+        if not scan.exists:
+            lines.append(
+                f"  [note]  no Codex CLI config at {scan.path} — nothing to wrap; "
+                "paste this wrapped snippet into ~/.codex/config.toml"
+            )
+            lines.append("\n  wrapped TOML snippet for Codex CLI:")
+            for snippet_line in codex_example_snippet().splitlines():
+                lines.append("    " + snippet_line)
+        elif scan.parse_error:
+            lines.append(
+                f"  [skip]  Codex CLI config {scan.path} was not parsed ({scan.parse_error}) — left untouched"
+            )
+        else:
+            unwrapped = scan.unwrapped
+            for server in scan.servers:
+                if not server.is_stdio:
+                    lines.append(
+                        f"  [note]  Codex server {server.name!r} has no stdio command (remote url?); left as is"
+                    )
+            if unwrapped:
+                names = ", ".join(server.name for server in unwrapped)
+                lines.append(
+                    f"  [warn]  Codex CLI config {scan.path}: {len(scan.wrapped)} wrapped · "
+                    f"{len(unwrapped)} stdio server(s) not wrapped: {names}"
+                )
+                lines.append(
+                    "          Codex TOML is never rewritten automatically — replace the command/args lines "
+                    "in each table with this wrapped snippet (env/cwd tables stay):"
+                )
+                for server in unwrapped:
+                    lines.append("\n  " + f"[mcp_servers.{server.name}] wrapped:")
+                    for snippet_line in codex_wrapped_snippet(server).splitlines():
+                        lines.append("    " + snippet_line)
+                lines.append("  [note]  no files were modified (Codex config is a non-destructive scan)")
+            else:
+                lines.append(
+                    f"  [keep]  Codex CLI config already guarded: {scan.path} "
+                    f"({len(scan.wrapped)} stdio server(s) wrapped · {len(scan.servers)} server(s) total)"
+                )
+        if dry_run:
+            lines.append("  [note]  --dry-run: Codex config was only scanned; nothing was written")
+
     if dry_run:
         lines.append("\nNothing was written. Re-run without --dry-run to apply.")
     lines.append(
         "\nNext steps:\n"
-        "  1. agentguard doctor                    # check hook, Cursor, policy, audit log, CI, budgets\n"
-        "  2. agentguard scan . --format md        # full repository audit (grade A-F)\n"
-        "  3. agentguard scan-diff --base main     # gate uncommitted/PR diffs\n"
-        "  4. agentguard demo                      # 8 sample payloads\n"
-        "  5. agentguard hook claude < examples/pre-tool-use-block.json   # exit 2\n"
-        "  6. agentguard mcp --model claude-sonnet-4-5 -- npx -y <server-package>\n"
-        "  7. agentguard report --format html --out audit-report.html   # audit/compliance report\n"
-        "  8. agentguard policy list               # presets: balanced | strict | ci-only | fintech-kr\n"
+        "  1. agentguard doctor --fix             # diagnose + auto-repair local config (--dry-run to preview)\n"
+        "  2. agentguard doctor                    # check hook, Cursor, policy, audit log, CI, pre-commit, budgets\n"
+        "  3. agentguard scan . --format md        # full repository audit (grade A-F)\n"
+        "  4. agentguard scan-diff --base main     # gate uncommitted/PR diffs\n"
+        "  5. agentguard demo                      # 8 sample payloads\n"
+        "  6. agentguard hook claude < examples/pre-tool-use-block.json   # exit 2\n"
+        "  7. agentguard mcp --model claude-sonnet-4-5 -- npx -y <server-package>\n"
+        "  8. agentguard report --format html --out audit-report.html   # audit/compliance report\n"
+        "  9. agentguard policy list               # presets: balanced | strict | ci-only | fintech-kr\n"
     )
     _emit("\n".join(lines))
     return EXIT_OK
@@ -979,17 +1098,45 @@ def cmd_policy(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    from .doctor import render_doctor, run_checks, summarize
+    from .doctor import apply_fixes, render_doctor, render_doctor_fix, run_checks, summarize
 
     policy_arg = getattr(args, "policy_path", None) or getattr(args, "policy", None)
+    policy_path = Path(policy_arg).expanduser() if policy_arg else None
+    settings_path = Path(args.settings_path).expanduser() if getattr(args, "settings_path", None) else None
+    cursor_path = Path(args.cursor_path).expanduser() if getattr(args, "cursor_path", None) else None
+    workflow_path = Path(args.workflow_path).expanduser() if getattr(args, "workflow_path", None) else None
+    pre_commit_path = Path(args.pre_commit_path).expanduser() if getattr(args, "pre_commit_path", None) else None
+    as_json = bool(getattr(args, "json", False))
     checks = run_checks(
-        policy_path=Path(policy_arg).expanduser() if policy_arg else None,
-        settings_path=Path(args.settings_path).expanduser() if getattr(args, "settings_path", None) else None,
-        cursor_path=Path(args.cursor_path).expanduser() if getattr(args, "cursor_path", None) else None,
-        workflow_path=Path(args.workflow_path).expanduser() if getattr(args, "workflow_path", None) else None,
+        policy_path=policy_path,
+        settings_path=settings_path,
+        cursor_path=cursor_path,
+        workflow_path=workflow_path,
+        pre_commit_path=pre_commit_path,
     )
-    _emit(render_doctor(checks, as_json=bool(getattr(args, "json", False))))
-    summary = summarize(checks)
+    if getattr(args, "fix", False):
+        dry_run = bool(getattr(args, "dry_run", False))
+        applied, skipped = apply_fixes(
+            checks,
+            policy_path=policy_path,
+            settings_path=settings_path,
+            cursor_path=cursor_path,
+            workflow_path=workflow_path,
+            pre_commit_path=pre_commit_path,
+            dry_run=dry_run,
+        )
+        after = run_checks(
+            policy_path=policy_path,
+            settings_path=settings_path,
+            cursor_path=cursor_path,
+            workflow_path=workflow_path,
+            pre_commit_path=pre_commit_path,
+        )
+        _emit(render_doctor_fix(checks, after, applied, skipped, dry_run=dry_run, as_json=as_json))
+        summary = summarize(after)
+    else:
+        _emit(render_doctor(checks, as_json=as_json))
+        summary = summarize(checks)
     return EXIT_ERROR if summary["fail"] else EXIT_OK
 
 
@@ -1092,7 +1239,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     init = sub.add_parser(
         "init",
-        help="one-command onboarding: policy, Claude Code hook, Cursor MCP config, GitHub Action, pre-commit",
+        help="one-command onboarding: policy, Claude Code hook, Cursor/Windsurf/Gemini MCP configs, Codex TOML scan, GitHub Action, pre-commit",
     )
     init.add_argument("--claude", action="store_true", help="register the PreToolUse hook in Claude Code settings")
     init.add_argument("--settings-path", help="Claude Code settings.json to merge into (implies --claude)")
@@ -1107,9 +1254,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cursor mcp.json to merge into (implies --cursor; default: ./.cursor/mcp.json)",
     )
     init.add_argument(
+        "--windsurf",
+        action="store_true",
+        help="wrap every stdio MCP server in ~/.codeium/windsurf/mcp_config.json (safe merge, .bak backup)",
+    )
+    init.add_argument(
+        "--windsurf-path",
+        help="Windsurf mcp_config.json to merge into (implies --windsurf; default: ~/.codeium/windsurf/mcp_config.json)",
+    )
+    init.add_argument(
+        "--gemini",
+        action="store_true",
+        help="wrap every stdio MCP server in ~/.gemini/settings.json (Gemini CLI; safe merge, .bak backup)",
+    )
+    init.add_argument(
+        "--gemini-path",
+        help="Gemini CLI settings.json to merge into (implies --gemini; default: ~/.gemini/settings.json)",
+    )
+    init.add_argument(
+        "--codex",
+        action="store_true",
+        help="scan ~/.codex/config.toml [mcp_servers.*] for unwrapped stdio servers and print wrapped TOML snippets (read-only)",
+    )
+    init.add_argument(
+        "--codex-path",
+        help="Codex CLI config.toml to scan (implies --codex; default: ~/.codex/config.toml)",
+    )
+    init.add_argument(
         "--target",
-        choices=["claude", "cursor", "github-action", "pre-commit", "all"],
-        help="configure targets in one go (claude, cursor, github-action, pre-commit, or all)",
+        choices=["claude", "cursor", "windsurf", "gemini", "codex", "github-action", "pre-commit", "all"],
+        help="configure targets in one go (claude, cursor, windsurf, gemini, codex, github-action, pre-commit, or all)",
     )
     init.add_argument(
         "--github-action",
@@ -1228,7 +1402,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = sub.add_parser(
         "doctor",
-        help="diagnose the setup: hook, Cursor, policy, audit log, CI workflow, budgets (exit 1 on FAIL)",
+        help="diagnose the setup: hook, Cursor, policy, audit log, CI workflow, pre-commit, budgets; --fix auto-repairs WARN checks (exit 1 on FAIL)",
     )
     doctor.add_argument("--json", action="store_true", help="machine-readable JSON output")
     doctor.add_argument(
@@ -1243,6 +1417,20 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument(
         "--policy-path",
         help="policy file to validate (default: ./.agentguard.json, else ~/.agentguard/policy.json)",
+    )
+    doctor.add_argument(
+        "--pre-commit-path",
+        help="pre-commit config to check (default: ./.pre-commit-config.yaml)",
+    )
+    doctor.add_argument(
+        "--fix",
+        action="store_true",
+        help="auto-repair WARN checks (hook merge, Cursor wrap, policy, workflow pin, pre-commit) with .bak backups; FAILs are never touched",
+    )
+    doctor.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="with --fix: plan the fixes and write zero files",
     )
     doctor.set_defaults(func=cmd_doctor)
 

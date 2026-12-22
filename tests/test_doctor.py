@@ -38,6 +38,15 @@ def healthy_project(tmp_path: Path, monkeypatch):
         f"      - uses: rhrjgkrwk/agentguard@v{__version__}\n"
         "      - run: agentguard policy validate .agentguard.json\n",
     )
+    write(
+        tmp_path / ".pre-commit-config.yaml",
+        "repos:\n"
+        "  - repo: https://github.com/rhrjgkrwk/agentguard\n"
+        f"    rev: v{__version__}\n"
+        "    hooks:\n"
+        "      - id: agentguard-staged\n"
+        "      - id: agentguard-policy\n",
+    )
     home = tmp_path / "agentguard-home"
     write(
         home / "audit.jsonl",
@@ -55,13 +64,14 @@ def test_healthy_project_all_pass_and_exit_zero(tmp_path, monkeypatch, capsys):
     assert code == 0
     assert err == ""
     assert "AgentGuard " + __version__ + " · doctor" in out
-    assert "7 pass · 0 warn · 0 fail — exit 0" in out
+    assert "8 pass · 0 warn · 0 fail — exit 0" in out
     assert "[PASS] AgentGuard & Python" in out
     assert "[PASS] Claude Code hook" in out
     assert "[PASS] Cursor MCP config" in out
     assert "[PASS] Policy file" in out
     assert "[PASS] Audit log" in out and "2 event(s)" in out
     assert "[PASS] GitHub Actions workflow" in out and "policy validate step: yes" in out
+    assert "[PASS] pre-commit config" in out and "agentguard-staged, agentguard-policy" in out
     assert "[PASS] SpendGuard budgets" in out
     assert "fix:" not in out
 
@@ -75,7 +85,7 @@ def test_healthy_project_json_payload(tmp_path, monkeypatch, capsys):
     assert payload["version"] == __version__
     assert payload["ok"] is True
     assert payload["exit_code"] == 0
-    assert payload["summary"] == {"pass": 7, "warn": 0, "fail": 0}
+    assert payload["summary"] == {"pass": 8, "warn": 0, "fail": 0}
     assert [check["id"] for check in payload["checks"]] == [
         "version",
         "claude_hook",
@@ -83,6 +93,7 @@ def test_healthy_project_json_payload(tmp_path, monkeypatch, capsys):
         "policy",
         "audit_log",
         "workflow",
+        "pre_commit",
         "spend_budget",
     ]
     assert all(check["status"] == "PASS" for check in payload["checks"])
@@ -103,6 +114,8 @@ def test_fresh_environment_warns_with_fix_commands_and_exits_zero(tmp_path, monk
     assert "0 events" in checks["audit_log"].detail
     assert checks["workflow"].status == "WARN"
     assert checks["workflow"].fix == "agentguard init --github-action"
+    assert checks["pre_commit"].status == "WARN"
+    assert checks["pre_commit"].fix == "agentguard init --pre-commit"
     assert checks["spend_budget"].status == "PASS"
     assert "shipped defaults" in checks["spend_budget"].detail
     assert "WARN] Claude Code hook" in out
@@ -264,4 +277,278 @@ def test_summarize_counts():
     checks = run_checks(cwd=Path("/nonexistent-dir-for-doctor-test"), home=Path("/nonexistent-home-for-doctor-test"))
     summary = summarize(checks)
     assert set(summary) == {"pass", "warn", "fail"}
-    assert summary["pass"] + summary["warn"] + summary["fail"] == 7
+    assert summary["pass"] + summary["warn"] + summary["fail"] == 8
+
+
+# ---------------------------------------------------------------------------
+# pre_commit check
+def test_pre_commit_check_pass_warn_and_rev(tmp_path):
+    config = tmp_path / ".pre-commit-config.yaml"
+    checks = run_checks(cwd=tmp_path, home=tmp_path / "home", pre_commit_path=config)
+    pre = next(check for check in checks if check.id == "pre_commit")
+    assert pre.status == "WARN"
+    assert pre.fix == "agentguard init --pre-commit"
+
+    write(config, "repos:\n  - repo: https://github.com/pre-commit/pre-commit-hooks\n    rev: v4.6.0\n")
+    checks = run_checks(cwd=tmp_path, home=tmp_path / "home", pre_commit_path=config)
+    pre = next(check for check in checks if check.id == "pre_commit")
+    assert pre.status == "WARN"
+    assert "no rhrjgkrwk/agentguard hooks" in pre.detail
+
+    write(
+        config,
+        "repos:\n  - repo: https://github.com/rhrjgkrwk/agentguard\n    rev: v0.6.0\n    hooks:\n"
+        "      - id: agentguard-staged\n      - id: agentguard-policy\n",
+    )
+    checks = run_checks(cwd=tmp_path, home=tmp_path / "home", pre_commit_path=config)
+    pre = next(check for check in checks if check.id == "pre_commit")
+    assert pre.status == "PASS"
+    assert "agentguard-staged, agentguard-policy" in pre.detail
+    assert "rev: v0.6.0" in pre.detail
+
+
+# ---------------------------------------------------------------------------
+# doctor --fix
+def snapshot_tree(root: Path) -> dict:
+    files = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            files[str(path.relative_to(root))] = path.read_bytes()
+    return files
+
+
+def test_fix_dry_run_plans_everything_and_writes_zero_files(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    before = snapshot_tree(tmp_path)
+
+    code, out, _ = run(["doctor", "--fix", "--dry-run"], capsys)
+    assert code == 0
+    assert "doctor --fix · dry run" in out
+    assert "before: 4 pass · 4 warn · 0 fail" in out
+    assert "fixes planned (4):" in out
+    assert "[plan]   claude_hook:" in out
+    assert "[plan]   policy:" in out
+    assert "[plan]   workflow:" in out
+    assert "[plan]   pre_commit:" in out
+    assert "before → after: 4 pass · 4 warn · 0 fail → 4 pass · 4 warn · 0 fail" in out
+    assert snapshot_tree(tmp_path) == before
+    assert not (tmp_path / ".agentguard.json").exists()
+    assert not (tmp_path / ".github").exists()
+    assert not (tmp_path / ".pre-commit-config.yaml").exists()
+    assert not (tmp_path / "claude-config").exists()
+
+
+def test_fix_dry_run_json_has_before_after_and_planned_fixes(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    code, out, _ = run(["doctor", "--fix", "--dry-run", "--json"], capsys)
+    assert code == 0
+    payload = json.loads(out)
+    assert payload["dry_run"] is True
+    assert payload["before"]["summary"] == {"pass": 4, "warn": 4, "fail": 0}
+    assert payload["after"]["summary"] == {"pass": 4, "warn": 4, "fail": 0}
+    assert payload["summary"] == payload["after"]["summary"]
+    applied = {item["check"]: item for item in payload["fixes_applied"]}
+    assert set(applied) == {"claude_hook", "policy", "workflow", "pre_commit"}
+    assert all(item["status"] == "would-apply" for item in applied.values())
+    assert payload["fixes_skipped"] == []
+    assert not (tmp_path / ".agentguard.json").exists()
+    assert not (tmp_path / "claude-config").exists()
+
+
+def test_fix_applies_every_warn_fix_and_reruns_to_all_pass(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    claude_dir = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+
+    code, out, _ = run(["doctor", "--fix"], capsys)
+    assert code == 0
+    assert "fixes applied (4):" in out
+    assert "[ok]   claude_hook:" in out
+    assert "[ok]   policy:" in out
+    assert "[ok]   workflow:" in out
+    assert "[ok]   pre_commit:" in out
+    assert "after:" in out
+    assert "8 pass · 0 warn · 0 fail — exit 0" in out
+    assert "before → after: 4 pass · 4 warn · 0 fail → 8 pass · 0 warn · 0 fail" in out
+
+    settings = json.loads((claude_dir / "settings.json").read_text(encoding="utf-8"))
+    assert "agentguard hook claude" in json.dumps(settings)
+    policy = json.loads((tmp_path / ".agentguard.json").read_text(encoding="utf-8"))
+    assert policy["version"] == 1
+    assert "overrides" in policy
+    assert policy["budgets"]["session_usd"] == 2.0
+    assert "balanced" in policy.get("_comment", "")
+    workflow = (tmp_path / ".github" / "workflows" / "agentguard.yml").read_text(encoding="utf-8")
+    assert f"uses: rhrjgkrwk/agentguard@v{__version__}" in workflow
+    assert "agentguard policy validate .agentguard.json" in workflow
+    pre_commit = (tmp_path / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    assert "agentguard-staged" in pre_commit and "agentguard-policy" in pre_commit
+
+    # A second --fix is a no-op: no fixes applied, every check stays PASS.
+    code, out, _ = run(["doctor", "--fix"], capsys)
+    assert code == 0
+    assert "fixes applied" not in out
+    assert "8 pass · 0 warn · 0 fail — exit 0" in out
+
+
+def test_fix_wraps_cursor_and_repins_main_or_old_workflow_with_backups(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    original_mcp = {
+        "theme": "dark",
+        "mcpServers": {"github": {"command": "npx", "args": ["-y", "srv"], "env": {"A": "b"}}},
+    }
+    write(mcp, json.dumps(original_mcp))
+    workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
+    original_workflow = "name: agentguard\nsteps:\n  - uses: rhrjgkrwk/agentguard@main\n"
+    write(workflow, original_workflow)
+    write(
+        tmp_path / ".pre-commit-config.yaml",
+        "repos:\n  - repo: https://github.com/rhrjgkrwk/agentguard\n    rev: v0.6.0\n    hooks:\n      - id: agentguard-staged\n",
+    )
+
+    code, out, _ = run(["doctor", "--fix"], capsys)
+    assert code == 0
+    assert "[ok]   cursor_mcp:" in out
+    assert "[ok]   workflow:" in out
+    assert f"@{'v' + __version__}" in out
+
+    data = json.loads(mcp.read_text(encoding="utf-8"))
+    assert data["theme"] == "dark"
+    assert data["mcpServers"]["github"]["command"] == "agentguard"
+    assert data["mcpServers"]["github"]["args"] == ["mcp", "--", "npx", "-y", "srv"]
+    assert data["mcpServers"]["github"]["env"] == {"A": "b"}
+    assert json.loads(mcp.with_suffix(".json.bak").read_text(encoding="utf-8")) == original_mcp
+
+    updated_workflow = workflow.read_text(encoding="utf-8")
+    assert f"uses: rhrjgkrwk/agentguard@v{__version__}" in updated_workflow
+    assert "@main" not in updated_workflow
+    assert workflow.with_suffix(".yml.bak").read_text(encoding="utf-8") == original_workflow
+
+    # an old tag pin is also bumped in place
+    workflow.write_text("steps:\n  - uses: rhrjgkrwk/agentguard@v0.4.0\n", encoding="utf-8")
+    code, out, _ = run(["doctor", "--fix"], capsys)
+    assert code == 0
+    assert f"uses: rhrjgkrwk/agentguard@v{__version__}" in workflow.read_text(encoding="utf-8")
+    assert "@v0.4.0" not in workflow.read_text(encoding="utf-8")
+
+
+def test_fix_never_overwrites_broken_json_or_invalid_policy_and_reports_manual_fix(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    claude_dir = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    settings = claude_dir / "settings.json"
+    write(settings, "{broken json")
+    mcp = tmp_path / ".cursor" / "mcp.json"
+    write(mcp, "{broken json")
+    invalid_policy = "{\"overrides\": {\"pii.mail\": {\"action\": \"block\"}}}"
+    write(tmp_path / ".agentguard.json", invalid_policy)
+    before_settings = settings.read_text(encoding="utf-8")
+    before_mcp = mcp.read_text(encoding="utf-8")
+
+    code, out, _ = run(["doctor", "--fix"], capsys)
+    assert code == 1  # FAILs remain -> exit 1
+    assert "fixes skipped" in out
+    assert "[skip]  claude_hook:" in out and "FAIL:" in out
+    assert "[skip]  cursor_mcp:" in out and "FAIL:" in out
+    assert "[skip]  policy:" in out
+    assert "manual: fix or move" in out
+    # broken files and the invalid policy are untouched
+    assert settings.read_text(encoding="utf-8") == before_settings
+    assert not settings.with_suffix(".json.bak").exists()
+    assert mcp.read_text(encoding="utf-8") == before_mcp
+    assert not mcp.with_suffix(".json.bak").exists()
+    assert (tmp_path / ".agentguard.json").read_text(encoding="utf-8") == invalid_policy
+    # the WARN fixes around them still applied
+    assert (tmp_path / ".github" / "workflows" / "agentguard.yml").exists()
+    assert (tmp_path / ".pre-commit-config.yaml").exists()
+
+    code, out, _ = run(["doctor", "--fix", "--json"], capsys)
+    assert code == 1
+    payload = json.loads(out)
+    skipped = {item["check"]: item for item in payload["fixes_skipped"]}
+    assert skipped["claude_hook"]["status"] == "skipped"
+    assert "not touched" in skipped["claude_hook"]["detail"]
+    assert skipped["claude_hook"]["manual"]
+    assert skipped["cursor_mcp"]["manual"].startswith("fix ")
+    assert skipped["policy"]["manual"].startswith("agentguard policy validate")
+    assert payload["after"]["summary"]["fail"] == 3
+    assert payload["ok"] is False
+    assert payload["exit_code"] == 1
+
+
+def test_fix_skips_workflow_without_agentguard_reference_and_precommit_without_repos(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
+    foreign = "name: ci\njobs: {}\n"
+    write(workflow, foreign)
+    pre_commit = tmp_path / ".pre-commit-config.yaml"
+    pre_commit.write_text("default_stages: [pre-commit]\n", encoding="utf-8")
+
+    code, out, _ = run(["doctor", "--fix"], capsys)
+    assert code == 0
+    assert workflow.read_text(encoding="utf-8") == foreign
+    assert pre_commit.read_text(encoding="utf-8") == "default_stages: [pre-commit]\n"
+    assert "manual: agentguard init --pre-commit --force" in out
+    assert "does not reference rhrjgkrwk/agentguard — left untouched" in out
+
+
+def test_fix_json_reports_applied_fixes_and_before_after_states(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    code, out, _ = run(["doctor", "--fix", "--json"], capsys)
+    assert code == 0
+    payload = json.loads(out)
+    assert payload["dry_run"] is False
+    assert payload["before"]["summary"] == {"pass": 4, "warn": 4, "fail": 0}
+    assert payload["after"]["summary"] == {"pass": 8, "warn": 0, "fail": 0}
+    assert payload["summary"] == {"pass": 8, "warn": 0, "fail": 0}
+    assert payload["ok"] is True
+    assert payload["exit_code"] == 0
+    assert [item["check"] for item in payload["fixes_applied"]] == [
+        "claude_hook",
+        "policy",
+        "workflow",
+        "pre_commit",
+    ]
+    assert all(item["status"] == "applied" for item in payload["fixes_applied"])
+    assert payload["fixes_skipped"] == []
+    assert [check["id"] for check in payload["checks"]] == [
+        "version",
+        "claude_hook",
+        "cursor_mcp",
+        "policy",
+        "audit_log",
+        "workflow",
+        "pre_commit",
+        "spend_budget",
+    ]
+
+
+def test_fix_leaves_unwritable_audit_log_alone_and_exits_one(tmp_path, monkeypatch, capsys):
+    import agentguard.doctor as doctor_module
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    home = tmp_path / "agentguard-home"
+    write(home / "audit.jsonl", '{"ts":"2026-12-22T10:00:00+09:00","event":"scan"}\n')
+    real_access = doctor_module.os.access
+
+    def fake_access(path, mode):
+        if str(path).endswith("audit.jsonl"):
+            return False
+        return real_access(path, mode)
+
+    monkeypatch.setattr(doctor_module.os, "access", fake_access)
+    code, out, _ = run(["doctor", "--fix", "--json"], capsys)
+    assert code == 1
+    payload = json.loads(out)
+    skipped = {item["check"]: item for item in payload["fixes_skipped"]}
+    assert "audit_log" in skipped
+    assert "FAIL:" in skipped["audit_log"]["detail"]
+    assert skipped["audit_log"]["manual"].startswith("chmod u+w")
+    assert payload["after"]["summary"]["fail"] == 1

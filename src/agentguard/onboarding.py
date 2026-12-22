@@ -21,6 +21,11 @@ from typing import Any, Dict, List, Optional
 
 from . import __version__
 
+try:  # Python 3.11+; 3.9 / 3.10 fall back to the line scanner below
+    import tomllib as _tomllib  # type: ignore
+except ModuleNotFoundError:  # pragma: no cover - depends on interpreter
+    _tomllib = None  # type: ignore
+
 HOOK_COMMAND = "agentguard hook claude"
 HOOK_MARKER = "agentguard hook claude"
 HOOK_MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*"
@@ -77,6 +82,21 @@ def default_workflow_path(base: Optional[Path] = None) -> Path:
 def default_pre_commit_path(base: Optional[Path] = None) -> Path:
     """Project-local pre-commit config: ``./.pre-commit-config.yaml``."""
     return (Path(base) if base is not None else Path.cwd()) / PRE_COMMIT_RELATIVE
+
+
+def default_windsurf_mcp_path() -> Path:
+    """Windsurf MCP config: ``~/.codeium/windsurf/mcp_config.json``."""
+    return Path.home() / ".codeium" / "windsurf" / "mcp_config.json"
+
+
+def default_gemini_settings_path() -> Path:
+    """Gemini CLI settings: ``~/.gemini/settings.json``."""
+    return Path.home() / ".gemini" / "settings.json"
+
+
+def default_codex_config_path() -> Path:
+    """Codex CLI config: ``~/.codex/config.toml``."""
+    return Path.home() / ".codex" / "config.toml"
 
 
 def github_workflow_template() -> str:
@@ -322,13 +342,17 @@ class CursorMerge:
         return self.action in ("created", "updated", "would-create", "would-update")
 
 
-def merge_cursor_mcp(path: Path, dry_run: bool = False) -> CursorMerge:
-    """Wrap every stdio MCP server in a Cursor ``mcp.json`` with the AgentGuard proxy.
+def merge_cursor_mcp(path: Path, dry_run: bool = False, label: str = "Cursor") -> CursorMerge:
+    """Wrap every stdio MCP server in an ``mcpServers`` JSON config with the AgentGuard proxy.
+
+    Works for Cursor ``.cursor/mcp.json`` (default label), Windsurf
+    ``~/.codeium/windsurf/mcp_config.json`` and Gemini CLI ``~/.gemini/settings.json`` —
+    all three use the same standard ``mcpServers`` stdio schema.
 
     * existing servers, their ``env`` and unrelated top-level keys are preserved;
     * a server that is already wrapped is left alone (idempotent);
     * remote (url-only) servers cannot be wrapped by a stdio proxy and are kept as is;
-    * the file is backed up to ``mcp.json.bak`` before it is changed;
+    * the file is backed up to ``<name>.bak`` before it is changed;
     * unreadable JSON is backed up and replaced;
     * ``dry_run=True`` computes the exact resulting document and writes nothing.
     """
@@ -346,11 +370,11 @@ def merge_cursor_mcp(path: Path, dry_run: bool = False) -> CursorMerge:
             if isinstance(parsed, dict):
                 data = parsed
             else:
-                notes.append("Cursor mcp.json root was not a JSON object; a backup keeps the original")
+                notes.append(f"{label} mcp config root was not a JSON object; a backup keeps the original")
                 invalid = True
                 data = {}
         except json.JSONDecodeError:
-            notes.append("unreadable Cursor mcp.json was backed up and replaced")
+            notes.append(f"unreadable {label} mcp config was backed up and replaced")
             invalid = True
             data = {}
 
@@ -593,3 +617,265 @@ def merge_pre_commit_config(path: Path, dry_run: bool = False, force: bool = Fal
     path.write_text(new_raw, encoding="utf-8")
     notes.append(f"previous pre-commit config backed up to {backup}")
     return PreCommitMerge(path=path, action="updated", backup=backup, notes=notes)
+
+
+# ---------------------------------------------------------------------------
+# Codex CLI (~/.codex/config.toml) — read-only TOML scan + wrapped snippets
+_CODEX_SECTION_RE = re.compile(
+    r'^\s*\[\s*mcp_servers\s*\.\s*(?:"((?:[^"\\]|\\.)*)"|\'([^\']*)\'|([A-Za-z0-9_\-]+))\s*(\.[^\]]*)?\]\s*(?:#.*)?$'
+)
+_CODEX_COMMAND_RE = re.compile(
+    r'^\s*command\s*=\s*(?:"((?:[^"\\]|\\.)*)"|\'([^\']*)\')\s*(?:#.*)?$'
+)
+_CODEX_ARGS_RE = re.compile(r'^\s*args\s*=\s*\[')
+
+
+@dataclass
+class CodexServer:
+    name: str
+    command: Optional[str]
+    args: List[str] = field(default_factory=list)
+    wrapped: bool = False
+
+    @property
+    def is_stdio(self) -> bool:
+        return bool(self.command and self.command.strip())
+
+
+def _unescape_toml_basic(raw: str) -> str:
+    try:
+        return json.loads('"' + raw + '"')
+    except (json.JSONDecodeError, ValueError):
+        return raw
+
+
+def _bracket_depth(text: str) -> int:
+    """Net ``[`` minus ``]`` outside TOML strings/comments on one line (or a joined chunk)."""
+    depth = 0
+    quote: Optional[str] = None
+    escaped = False
+    line_comment = False
+    for ch in text:
+        if line_comment:
+            if ch == "\n":
+                line_comment = False
+            continue
+        if quote is not None:
+            if quote == '"':
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "#":
+            line_comment = True
+        elif ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+    return depth
+
+
+def _parse_toml_string_array(text: str) -> List[str]:
+    """Pull the string items out of a TOML ``args = [...]`` array (single or multi-line)."""
+    start = text.find("[")
+    end = text.rfind("]")
+    if start == -1 or end == -1 or end <= start:
+        return []
+    body = text[start + 1 : end]
+    items: List[str] = []
+    index = 0
+    length = len(body)
+    while index < length:
+        ch = body[index]
+        if ch in " \t\r\n,":
+            index += 1
+            continue
+        if ch == "#":
+            newline = body.find("\n", index)
+            index = length if newline == -1 else newline + 1
+            continue
+        if ch == '"' or ch == "'":
+            quote = ch
+            index += 1
+            chunk = []
+            while index < length:
+                c = body[index]
+                if quote == '"' and c == "\\" and index + 1 < length:
+                    chunk.append(c)
+                    chunk.append(body[index + 1])
+                    index += 2
+                    continue
+                if c == quote:
+                    index += 1
+                    break
+                chunk.append(c)
+                index += 1
+            raw_value = "".join(chunk)
+            items.append(_unescape_toml_basic(raw_value) if quote == '"' else raw_value)
+            continue
+        # not a string item: skip until the next comma
+        comma = body.find(",", index)
+        index = length if comma == -1 else comma + 1
+    return items
+
+
+def _scan_codex_toml_lines(text: str) -> Dict[str, Dict[str, Any]]:
+    """Dependency-free ``[mcp_servers.*]`` scanner (Python 3.9 / 3.10 fallback)."""
+    servers: Dict[str, Dict[str, Any]] = {}
+    current: Optional[Dict[str, Any]] = None
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        header = _CODEX_SECTION_RE.match(line)
+        if header:
+            double_quoted, single_quoted, bare, trailing = header.groups()
+            if trailing:
+                current = None  # [mcp_servers.NAME.env] and other sub-tables
+            else:
+                name = double_quoted if double_quoted is not None else (
+                    single_quoted if single_quoted is not None else bare
+                )
+                if double_quoted is not None:
+                    name = _unescape_toml_basic(name)
+                current = servers.setdefault(str(name), {})
+            index += 1
+            continue
+        if re.match(r"^\s*\[", line):
+            current = None  # some other table header ends the mcp_servers section
+            index += 1
+            continue
+        if current is not None:
+            command_match = _CODEX_COMMAND_RE.match(line)
+            if command_match and "command" not in current:
+                if command_match.group(1) is not None:
+                    current["command"] = _unescape_toml_basic(command_match.group(1))
+                else:
+                    current["command"] = command_match.group(2)
+                index += 1
+                continue
+            if _CODEX_ARGS_RE.match(line) and "args" not in current:
+                chunk = [line]
+                depth = _bracket_depth(line)
+                while depth > 0 and index + 1 < len(lines):
+                    index += 1
+                    chunk.append(lines[index])
+                    depth += _bracket_depth(lines[index])
+                current["args"] = _parse_toml_string_array("\n".join(chunk))
+        index += 1
+    return servers
+
+
+def _load_codex_toml(text: str, force_scanner: bool = False) -> tuple:
+    """Return ``(servers, parser_name, parse_error)`` for the ``mcp_servers`` table."""
+    if _tomllib is not None and not force_scanner:
+        try:
+            data = _tomllib.loads(text)
+        except Exception as exc:  # tomllib.TOMLDecodeError and friends
+            return {}, "tomllib", f"invalid TOML: {exc}"
+        table = data.get("mcp_servers")
+        servers: Dict[str, Dict[str, Any]] = {}
+        if isinstance(table, dict):
+            for name, entry in table.items():
+                if isinstance(entry, dict):
+                    raw_args = entry.get("args")
+                    args = [str(item) for item in raw_args] if isinstance(raw_args, list) else []
+                    command = entry.get("command")
+                    servers[str(name)] = {
+                        "command": command if isinstance(command, str) else None,
+                        "args": args,
+                    }
+        return servers, "tomllib", None
+    servers = _scan_codex_toml_lines(text)
+    return servers, "scanner", None
+
+
+@dataclass
+class CodexScan:
+    path: Path
+    exists: bool
+    servers: List[CodexServer] = field(default_factory=list)
+    parse_error: Optional[str] = None
+    parser: str = ""
+    notes: List[str] = field(default_factory=list)
+
+    @property
+    def unwrapped(self) -> List[CodexServer]:
+        return [server for server in self.servers if server.is_stdio and not server.wrapped]
+
+    @property
+    def wrapped(self) -> List[CodexServer]:
+        return [server for server in self.servers if server.is_stdio and server.wrapped]
+
+    @property
+    def remote(self) -> List[CodexServer]:
+        return [server for server in self.servers if not server.is_stdio]
+
+
+def scan_codex_config(path: Path, force_scanner: bool = False) -> CodexScan:
+    """Read ``~/.codex/config.toml`` ``[mcp_servers.*]`` tables without writing anything.
+
+    Codex CLI keeps its MCP servers in TOML. Rewriting hand-edited TOML is risky (inline
+    tables, multi-line arrays, comments), so this is a **non-destructive** scan: it reports
+    which stdio servers are not behind ``agentguard mcp --`` and prints a ready-to-paste
+    wrapped snippet for each. ``tomllib`` is used when the interpreter has it (3.11+), with
+    a dependency-free line scanner for Python 3.9 / 3.10.
+    """
+    path = Path(path).expanduser()
+    if not path.exists():
+        return CodexScan(path=path, exists=False)
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return CodexScan(path=path, exists=True, parse_error=f"cannot read: {exc}")
+    table, parser, parse_error = _load_codex_toml(text, force_scanner=force_scanner)
+    if parse_error:
+        return CodexScan(path=path, exists=True, parse_error=parse_error, parser=parser)
+    servers: List[CodexServer] = []
+    for name, entry in table.items():
+        command = entry.get("command")
+        args = [str(arg) for arg in (entry.get("args") or [])]
+        wrapped = is_agentguard_wrapped({"command": command or "", "args": args})
+        servers.append(
+            CodexServer(
+                name=str(name),
+                command=command if isinstance(command, str) else None,
+                args=args,
+                wrapped=wrapped,
+            )
+        )
+    return CodexScan(path=path, exists=True, servers=servers, parser=parser)
+
+
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def toml_server_key(name: str) -> str:
+    return name if re.match(r"^[A-Za-z0-9_\-]+$", name) else _toml_string(name)
+
+
+def codex_wrapped_snippet(server: CodexServer) -> str:
+    """The wrapped ``[mcp_servers.<name>]`` command/args lines for one Codex server."""
+    wrapped_args = ["mcp", "--", str(server.command or ""), *server.args]
+    args_text = ", ".join(_toml_string(arg) for arg in wrapped_args)
+    return (
+        f"[mcp_servers.{toml_server_key(server.name)}]\n"
+        'command = "agentguard"\n'
+        f"args = [{args_text}]\n"
+    )
+
+
+def codex_example_snippet() -> str:
+    return (
+        "[mcp_servers.<name>]\n"
+        'command = "agentguard"\n'
+        'args = ["mcp", "--", "<server-command>", "<args...>"]\n'
+    )

@@ -59,7 +59,7 @@ def test_page_has_the_required_product_sections():
         "interactive tester": 'id="demo"',
         "rulebook": 'id="rule-rows"',
         "install guide (github)": "git+https://github.com/rhrjgkrwk/agentguard.git",
-        "install guide (wheel)": "https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.5.0-py3-none-any.whl",
+        "install guide (wheel)": "https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.6.0-py3-none-any.whl",
         "one-command onboarding": "agentguard init --claude",
         "cursor onboarding": "agentguard init --cursor",
         "cursor mcp config": ".cursor/mcp.json",
@@ -91,7 +91,25 @@ def test_page_has_the_required_product_sections():
         "doctor command": "agentguard doctor",
         "doctor json": "agentguard doctor --json",
         "doctor exit code": "exit code: 0 when no check FAILs, 1 when at least one does",
-        "doctor checks list": "version · claude_hook · cursor_mcp · policy · audit_log · workflow · spend_budget",
+        "doctor checks list": "version · claude_hook · cursor_mcp · policy · audit_log · workflow · pre_commit · spend_budget",
+        "doctor fix": "agentguard doctor --fix",
+        "doctor fix dry run": "agentguard doctor --fix --dry-run",
+        "doctor fix json": "agentguard doctor --fix --json",
+        "doctor fix before after": "before → after",
+        "doctor fix applied skipped": "fixes_applied",
+        "doctor fix 8 checks": "8 checks",
+        "doctor precommit path": "--pre-commit-path",
+        "integrations section": 'id="integrations"',
+        "integrations windsurf": "agentguard init --windsurf",
+        "integrations windsurf path": "--windsurf-path",
+        "integrations gemini": "agentguard init --gemini",
+        "integrations gemini path": "--gemini-path",
+        "integrations codex": "agentguard init --codex",
+        "integrations codex path": "--codex-path",
+        "integrations windsurf config": "~/.codeium/windsurf/mcp_config.json",
+        "integrations gemini config": "~/.gemini/settings.json",
+        "integrations codex config": "~/.codex/config.toml",
+        "integrations target all": "agentguard init --target all",
         "precommit section": 'id="precommit"',
         "precommit hooks file": ".pre-commit-hooks.yaml",
         "precommit staged hook": "agentguard-staged",
@@ -99,12 +117,13 @@ def test_page_has_the_required_product_sections():
         "precommit init": "agentguard init --pre-commit",
         "precommit staged entry": "entry: agentguard scan-diff --staged",
         "github action policy validate step": "agentguard policy validate .agentguard.json",
+        "changelog 0.6.0": "0.6.0 · 2026-12-22",
         "changelog 0.5.0": "0.5.0 · 2026-12-21",
         "changelog 0.4.0": "0.4.0 · 2026-12-20",
         "changelog 0.3.0": "0.3.0 · 2026-12-19",
         "demo video": '<video controls',
         "demo video source": "assets/demo.mp4",
-        "github action": "uses: rhrjgkrwk/agentguard@v0.5.0",
+        "github action": "uses: rhrjgkrwk/agentguard@v0.6.0",
         "claude code hook": "agentguard hook claude",
         "mcp proxy": "agentguard mcp",
         "pro price": "$19",
@@ -130,12 +149,27 @@ def test_demo_video_and_poster_are_published():
 
 def test_readme_links_wheel_video_and_action():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "agentguard-0.5.0-py3-none-any.whl" in readme
+    assert "agentguard-0.6.0-py3-none-any.whl" in readme
     assert "agentguard-0.4.0-py3-none-any.whl" not in readme
     assert "<video controls" in readme
-    assert "uses: rhrjgkrwk/agentguard@v0.5.0" in readme
+    assert "uses: rhrjgkrwk/agentguard@v0.6.0" in readme
     assert "agentguard doctor" in readme
     assert "doctor --json" in readme
+    assert "doctor --fix" in readme
+    assert "--dry-run" in readme
+    assert "before → after" in readme
+    assert "agentguard init --windsurf" in readme
+    assert "agentguard init --gemini" in readme
+    assert "agentguard init --codex" in readme
+    assert "--windsurf-path" in readme
+    assert "--gemini-path" in readme
+    assert "--codex-path" in readme
+    assert "~/.codeium/windsurf/mcp_config.json" in readme
+    assert "~/.gemini/settings.json" in readme
+    assert "~/.codex/config.toml" in readme
+    assert "pre_commit" in readme
+    assert "fixes_applied" in readme
+    assert "fixes_skipped" in readme
     assert ".pre-commit-hooks.yaml" in readme
     assert "agentguard init --pre-commit" in readme
     assert "agentguard-staged" in readme
@@ -161,7 +195,7 @@ def test_readme_links_wheel_video_and_action():
 
 
 def test_wheel_is_published_and_linked():
-    wheel = DOCS / "downloads" / "agentguard-0.5.0-py3-none-any.whl"
+    wheel = DOCS / "downloads" / "agentguard-0.6.0-py3-none-any.whl"
     assert wheel.exists(), "build it with: python -m pip wheel . -w dist --no-deps && cp dist/*.whl docs/downloads/"
     html = (DOCS / "index.html").read_text(encoding="utf-8")
     assert wheel.name in html

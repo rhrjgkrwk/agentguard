@@ -1,5 +1,5 @@
 window.AGENTGUARD_PARITY = {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "engine": "shared with src/agentguard/data/rules.json",
   "cases": [
     {
