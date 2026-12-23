@@ -23,6 +23,7 @@ def write(path: Path, text: str) -> None:
 def healthy_project(tmp_path: Path, monkeypatch):
     """A project where every check should PASS."""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     claude_dir = tmp_path / "claude-config"
     write(claude_dir / "settings.json", json.dumps({"hooks": {"PreToolUse": [claude_hook_entry()]}}))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
@@ -30,6 +31,29 @@ def healthy_project(tmp_path: Path, monkeypatch):
     write(
         tmp_path / ".cursor" / "mcp.json",
         json.dumps({"mcpServers": {"github": {"command": "agentguard", "args": ["mcp", "--", "npx", "-y", "srv"]}}}),
+    )
+    windsurf = tmp_path / "home" / ".codeium" / "windsurf" / "mcp_config.json"
+    write(
+        windsurf,
+        json.dumps({"mcpServers": {"w": {"command": "agentguard", "args": ["mcp", "--", "node", "w.js"]}}}),
+    )
+    gemini = tmp_path / "home" / ".gemini" / "settings.json"
+    write(
+        gemini,
+        json.dumps({
+            "theme": "GitHub",
+            "mcpServers": {
+                "g": {"command": "agentguard", "args": ["mcp", "--", "uvx", "tool"]},
+                "remote": {"url": "https://example.com/mcp"},
+            },
+        }),
+    )
+    codex = tmp_path / "home" / ".codex" / "config.toml"
+    write(
+        codex,
+        "model = \"gpt-5-codex\"\n\n[mcp_servers.files]\n"
+        'command = "agentguard"\n'
+        'args = ["mcp", "--", "npx", "-y", "srv"]\n',
     )
     write(tmp_path / ".agentguard.json", json.dumps({"version": 1, "budgets": {"session_usd": 2.0, "daily_usd": 10.0}}))
     write(
@@ -64,10 +88,13 @@ def test_healthy_project_all_pass_and_exit_zero(tmp_path, monkeypatch, capsys):
     assert code == 0
     assert err == ""
     assert "AgentGuard " + __version__ + " · doctor" in out
-    assert "8 pass · 0 warn · 0 fail — exit 0" in out
+    assert "11 pass · 0 warn · 0 fail — exit 0" in out
     assert "[PASS] AgentGuard & Python" in out
     assert "[PASS] Claude Code hook" in out
     assert "[PASS] Cursor MCP config" in out
+    assert "[PASS] Windsurf MCP config" in out
+    assert "[PASS] Gemini CLI MCP config" in out and "1 remote/url-only server(s) kept" in out
+    assert "[PASS] Codex CLI config (TOML)" in out
     assert "[PASS] Policy file" in out
     assert "[PASS] Audit log" in out and "2 event(s)" in out
     assert "[PASS] GitHub Actions workflow" in out and "policy validate step: yes" in out
@@ -85,11 +112,14 @@ def test_healthy_project_json_payload(tmp_path, monkeypatch, capsys):
     assert payload["version"] == __version__
     assert payload["ok"] is True
     assert payload["exit_code"] == 0
-    assert payload["summary"] == {"pass": 8, "warn": 0, "fail": 0}
+    assert payload["summary"] == {"pass": 11, "warn": 0, "fail": 0}
     assert [check["id"] for check in payload["checks"]] == [
         "version",
         "claude_hook",
         "cursor_mcp",
+        "windsurf_mcp",
+        "gemini_mcp",
+        "codex_mcp",
         "policy",
         "audit_log",
         "workflow",
@@ -101,6 +131,7 @@ def test_healthy_project_json_payload(tmp_path, monkeypatch, capsys):
 
 def test_fresh_environment_warns_with_fix_commands_and_exits_zero(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     code, out, _ = run(["doctor"], capsys)
     assert code == 0
@@ -108,6 +139,12 @@ def test_fresh_environment_warns_with_fix_commands_and_exits_zero(tmp_path, monk
     assert checks["claude_hook"].status == "WARN"
     assert checks["claude_hook"].fix == "agentguard init --claude"
     assert checks["cursor_mcp"].status == "PASS"  # no .cursor/mcp.json -> nothing to wrap
+    assert checks["windsurf_mcp"].status == "PASS"
+    assert "not installed / no config" in checks["windsurf_mcp"].detail
+    assert checks["gemini_mcp"].status == "PASS"
+    assert "not installed / no config" in checks["gemini_mcp"].detail
+    assert checks["codex_mcp"].status == "PASS"
+    assert "not installed / no config" in checks["codex_mcp"].detail
     assert checks["policy"].status == "WARN"
     assert "agentguard policy init --preset balanced" in checks["policy"].fix
     assert checks["audit_log"].status == "PASS"
@@ -277,7 +314,7 @@ def test_summarize_counts():
     checks = run_checks(cwd=Path("/nonexistent-dir-for-doctor-test"), home=Path("/nonexistent-home-for-doctor-test"))
     summary = summarize(checks)
     assert set(summary) == {"pass", "warn", "fail"}
-    assert summary["pass"] + summary["warn"] + summary["fail"] == 8
+    assert summary["pass"] + summary["warn"] + summary["fail"] == 11
 
 
 # ---------------------------------------------------------------------------
@@ -297,14 +334,14 @@ def test_pre_commit_check_pass_warn_and_rev(tmp_path):
 
     write(
         config,
-        "repos:\n  - repo: https://github.com/rhrjgkrwk/agentguard\n    rev: v0.6.0\n    hooks:\n"
+        "repos:\n  - repo: https://github.com/rhrjgkrwk/agentguard\n    rev: v0.7.0\n    hooks:\n"
         "      - id: agentguard-staged\n      - id: agentguard-policy\n",
     )
     checks = run_checks(cwd=tmp_path, home=tmp_path / "home", pre_commit_path=config)
     pre = next(check for check in checks if check.id == "pre_commit")
     assert pre.status == "PASS"
     assert "agentguard-staged, agentguard-policy" in pre.detail
-    assert "rev: v0.6.0" in pre.detail
+    assert "rev: v0.7.0" in pre.detail
 
 
 # ---------------------------------------------------------------------------
@@ -319,19 +356,20 @@ def snapshot_tree(root: Path) -> dict:
 
 def test_fix_dry_run_plans_everything_and_writes_zero_files(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     before = snapshot_tree(tmp_path)
 
     code, out, _ = run(["doctor", "--fix", "--dry-run"], capsys)
     assert code == 0
     assert "doctor --fix · dry run" in out
-    assert "before: 4 pass · 4 warn · 0 fail" in out
+    assert "before: 7 pass · 4 warn · 0 fail" in out
     assert "fixes planned (4):" in out
     assert "[plan]   claude_hook:" in out
     assert "[plan]   policy:" in out
     assert "[plan]   workflow:" in out
     assert "[plan]   pre_commit:" in out
-    assert "before → after: 4 pass · 4 warn · 0 fail → 4 pass · 4 warn · 0 fail" in out
+    assert "before → after: 7 pass · 4 warn · 0 fail → 7 pass · 4 warn · 0 fail" in out
     assert snapshot_tree(tmp_path) == before
     assert not (tmp_path / ".agentguard.json").exists()
     assert not (tmp_path / ".github").exists()
@@ -341,13 +379,14 @@ def test_fix_dry_run_plans_everything_and_writes_zero_files(tmp_path, monkeypatc
 
 def test_fix_dry_run_json_has_before_after_and_planned_fixes(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     code, out, _ = run(["doctor", "--fix", "--dry-run", "--json"], capsys)
     assert code == 0
     payload = json.loads(out)
     assert payload["dry_run"] is True
-    assert payload["before"]["summary"] == {"pass": 4, "warn": 4, "fail": 0}
-    assert payload["after"]["summary"] == {"pass": 4, "warn": 4, "fail": 0}
+    assert payload["before"]["summary"] == {"pass": 7, "warn": 4, "fail": 0}
+    assert payload["after"]["summary"] == {"pass": 7, "warn": 4, "fail": 0}
     assert payload["summary"] == payload["after"]["summary"]
     applied = {item["check"]: item for item in payload["fixes_applied"]}
     assert set(applied) == {"claude_hook", "policy", "workflow", "pre_commit"}
@@ -359,6 +398,7 @@ def test_fix_dry_run_json_has_before_after_and_planned_fixes(tmp_path, monkeypat
 
 def test_fix_applies_every_warn_fix_and_reruns_to_all_pass(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     claude_dir = tmp_path / "claude-config"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
 
@@ -370,8 +410,8 @@ def test_fix_applies_every_warn_fix_and_reruns_to_all_pass(tmp_path, monkeypatch
     assert "[ok]   workflow:" in out
     assert "[ok]   pre_commit:" in out
     assert "after:" in out
-    assert "8 pass · 0 warn · 0 fail — exit 0" in out
-    assert "before → after: 4 pass · 4 warn · 0 fail → 8 pass · 0 warn · 0 fail" in out
+    assert "11 pass · 0 warn · 0 fail — exit 0" in out
+    assert "before → after: 7 pass · 4 warn · 0 fail → 11 pass · 0 warn · 0 fail" in out
 
     settings = json.loads((claude_dir / "settings.json").read_text(encoding="utf-8"))
     assert "agentguard hook claude" in json.dumps(settings)
@@ -390,11 +430,12 @@ def test_fix_applies_every_warn_fix_and_reruns_to_all_pass(tmp_path, monkeypatch
     code, out, _ = run(["doctor", "--fix"], capsys)
     assert code == 0
     assert "fixes applied" not in out
-    assert "8 pass · 0 warn · 0 fail — exit 0" in out
+    assert "11 pass · 0 warn · 0 fail — exit 0" in out
 
 
 def test_fix_wraps_cursor_and_repins_main_or_old_workflow_with_backups(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     mcp = tmp_path / ".cursor" / "mcp.json"
     original_mcp = {
@@ -407,7 +448,7 @@ def test_fix_wraps_cursor_and_repins_main_or_old_workflow_with_backups(tmp_path,
     write(workflow, original_workflow)
     write(
         tmp_path / ".pre-commit-config.yaml",
-        "repos:\n  - repo: https://github.com/rhrjgkrwk/agentguard\n    rev: v0.6.0\n    hooks:\n      - id: agentguard-staged\n",
+        "repos:\n  - repo: https://github.com/rhrjgkrwk/agentguard\n    rev: v0.7.0\n    hooks:\n      - id: agentguard-staged\n",
     )
 
     code, out, _ = run(["doctor", "--fix"], capsys)
@@ -438,6 +479,7 @@ def test_fix_wraps_cursor_and_repins_main_or_old_workflow_with_backups(tmp_path,
 
 def test_fix_never_overwrites_broken_json_or_invalid_policy_and_reports_manual_fix(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     claude_dir = tmp_path / "claude-config"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
     settings = claude_dir / "settings.json"
@@ -482,6 +524,7 @@ def test_fix_never_overwrites_broken_json_or_invalid_policy_and_reports_manual_f
 
 def test_fix_skips_workflow_without_agentguard_reference_and_precommit_without_repos(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
     foreign = "name: ci\njobs: {}\n"
@@ -499,14 +542,15 @@ def test_fix_skips_workflow_without_agentguard_reference_and_precommit_without_r
 
 def test_fix_json_reports_applied_fixes_and_before_after_states(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     code, out, _ = run(["doctor", "--fix", "--json"], capsys)
     assert code == 0
     payload = json.loads(out)
     assert payload["dry_run"] is False
-    assert payload["before"]["summary"] == {"pass": 4, "warn": 4, "fail": 0}
-    assert payload["after"]["summary"] == {"pass": 8, "warn": 0, "fail": 0}
-    assert payload["summary"] == {"pass": 8, "warn": 0, "fail": 0}
+    assert payload["before"]["summary"] == {"pass": 7, "warn": 4, "fail": 0}
+    assert payload["after"]["summary"] == {"pass": 11, "warn": 0, "fail": 0}
+    assert payload["summary"] == {"pass": 11, "warn": 0, "fail": 0}
     assert payload["ok"] is True
     assert payload["exit_code"] == 0
     assert [item["check"] for item in payload["fixes_applied"]] == [
@@ -521,6 +565,9 @@ def test_fix_json_reports_applied_fixes_and_before_after_states(tmp_path, monkey
         "version",
         "claude_hook",
         "cursor_mcp",
+        "windsurf_mcp",
+        "gemini_mcp",
+        "codex_mcp",
         "policy",
         "audit_log",
         "workflow",
@@ -533,6 +580,7 @@ def test_fix_leaves_unwritable_audit_log_alone_and_exits_one(tmp_path, monkeypat
     import agentguard.doctor as doctor_module
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     home = tmp_path / "agentguard-home"
     write(home / "audit.jsonl", '{"ts":"2026-12-22T10:00:00+09:00","event":"scan"}\n')
@@ -552,3 +600,164 @@ def test_fix_leaves_unwritable_audit_log_alone_and_exits_one(tmp_path, monkeypat
     assert "FAIL:" in skipped["audit_log"]["detail"]
     assert skipped["audit_log"]["manual"].startswith("chmod u+w")
     assert payload["after"]["summary"]["fail"] == 1
+
+
+# ---------------------------------------------------------------------------
+# windsurf_mcp / gemini_mcp / codex_mcp checks + --fix
+CODEX_OK_FOR_DOCTOR = (
+    '# my codex config\n'
+    'model = "gpt-5-codex"\n'
+    '\n'
+    '[mcp_servers.github]\n'
+    'command = "npx"\n'
+    'args = ["-y", "@modelcontextprotocol/server-github"]\n'
+    '\n'
+    '[mcp_servers.github.env]\n'
+    'GITHUB_TOKEN = "env"\n'
+)
+
+
+def test_windsurf_gemini_checks_pass_warn_fail(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    windsurf = home / ".codeium" / "windsurf" / "mcp_config.json"
+    gemini = home / ".gemini" / "settings.json"
+
+    # missing -> PASS not installed / no config
+    checks = {c.id: c for c in run_checks(cwd=tmp_path, home=tmp_path / "ag", codex_path=home / ".codex" / "config.toml")}
+    assert checks["windsurf_mcp"].status == "PASS" and "not installed / no config" in checks["windsurf_mcp"].detail
+    assert checks["gemini_mcp"].status == "PASS" and "not installed / no config" in checks["gemini_mcp"].detail
+    assert checks["codex_mcp"].status == "PASS" and "not installed / no config" in checks["codex_mcp"].detail
+
+    # unwrapped stdio -> WARN with the matching init command
+    write(windsurf, json.dumps({"mcpServers": {"w": {"command": "node", "args": ["w.js"]}}}))
+    write(gemini, json.dumps({"theme": "x", "mcpServers": {"g": {"command": "uvx", "args": ["tool"]}}}))
+    write(home / ".codex" / "config.toml", CODEX_OK_FOR_DOCTOR)
+    checks = {c.id: c for c in run_checks(cwd=tmp_path, home=tmp_path / "ag")}
+    assert checks["windsurf_mcp"].status == "WARN"
+    assert "not wrapped: w" in checks["windsurf_mcp"].detail
+    assert checks["windsurf_mcp"].fix == "agentguard init --windsurf"
+    assert checks["gemini_mcp"].status == "WARN"
+    assert "not wrapped: g" in checks["gemini_mcp"].detail
+    assert checks["gemini_mcp"].fix == "agentguard init --gemini"
+    assert checks["codex_mcp"].status == "WARN"
+    assert "not wrapped: github" in checks["codex_mcp"].detail
+    assert checks["codex_mcp"].fix == "agentguard init --codex --codex-write"
+
+    # url-only -> PASS
+    write(windsurf, json.dumps({"mcpServers": {"remote": {"url": "https://example.com/mcp"}}}))
+    write(gemini, json.dumps({"theme": "x", "mcpServers": {"remote": {"url": "https://example.com/mcp"}}}))
+    write(home / ".codex" / "config.toml", '[mcp_servers.remote]\nurl = "https://example.com/mcp"\n')
+    checks = {c.id: c for c in run_checks(cwd=tmp_path, home=tmp_path / "ag")}
+    assert checks["windsurf_mcp"].status == "PASS" and "remote/url-only" in checks["windsurf_mcp"].detail
+    assert checks["gemini_mcp"].status == "PASS" and "remote/url-only" in checks["gemini_mcp"].detail
+    assert checks["codex_mcp"].status == "PASS" and "remote/url-only" in checks["codex_mcp"].detail
+
+    # wrapped -> PASS
+    write(windsurf, json.dumps({"mcpServers": {"w": {"command": "agentguard", "args": ["mcp", "--", "node", "w.js"]}}}))
+    write(gemini, json.dumps({"theme": "x", "mcpServers": {"g": {"command": "agentguard", "args": ["mcp", "--", "uvx", "tool"]}}}))
+    write(
+        home / ".codex" / "config.toml",
+        '[mcp_servers.github]\ncommand = "agentguard"\nargs = ["mcp", "--", "npx", "-y", "srv"]\n',
+    )
+    checks = {c.id: c for c in run_checks(cwd=tmp_path, home=tmp_path / "ag")}
+    assert checks["windsurf_mcp"].status == "PASS" and "wrapped through agentguard mcp" in checks["windsurf_mcp"].detail
+    assert checks["gemini_mcp"].status == "PASS" and "wrapped through agentguard mcp" in checks["gemini_mcp"].detail
+    assert checks["codex_mcp"].status == "PASS" and "wrapped through agentguard mcp" in checks["codex_mcp"].detail
+
+    # broken JSON / TOML -> FAIL, exit 1
+    write(windsurf, "{broken")
+    write(gemini, "[1,2,3]")
+    write(home / ".codex" / "config.toml", "[mcp_servers.github\ncommand = ")
+    code, out, _ = run(["doctor"], capsys)
+    assert code == 1
+    assert "[FAIL] Windsurf MCP config" in out
+    assert "[FAIL] Gemini CLI MCP config" in out
+    assert "root is not a JSON object" in out
+    assert "[FAIL] Codex CLI config (TOML)" in out
+    assert "not readable TOML" in out
+
+
+def test_fix_wraps_windsurf_and_gemini_and_skips_codex_by_default(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    windsurf = home / ".codeium" / "windsurf" / "mcp_config.json"
+    gemini = home / ".gemini" / "settings.json"
+    codex = home / ".codex" / "config.toml"
+    write(windsurf, json.dumps({"mcpServers": {"w": {"command": "node", "args": ["w.js"], "env": {"A": "b"}}}}))
+    write(gemini, json.dumps({"theme": "GitHub", "mcpServers": {"g": {"command": "uvx", "args": ["tool"]}}}))
+    write(codex, CODEX_OK_FOR_DOCTOR)
+
+    # dry run: plans windsurf/gemini, skips codex with manual command, writes nothing
+    code, out, _ = run(["doctor", "--fix", "--dry-run"], capsys)
+    assert code == 0
+    assert "[plan]   windsurf_mcp:" in out
+    assert "[plan]   gemini_mcp:" in out
+    assert "[skip]  codex_mcp:" in out
+    assert "manual: agentguard init --codex --codex-write" in out
+    assert json.loads(windsurf.read_text(encoding="utf-8"))["mcpServers"]["w"]["command"] == "node"
+    assert codex.read_text(encoding="utf-8") == CODEX_OK_FOR_DOCTOR
+
+    # real fix: wraps windsurf + gemini with backups, codex untouched -> warn remains, exit 0
+    code, out, _ = run(["doctor", "--fix"], capsys)
+    assert code == 0
+    assert "[ok]   windsurf_mcp:" in out
+    assert "[ok]   gemini_mcp:" in out
+    assert "[skip]  codex_mcp:" in out
+    assert "manual: agentguard init --codex --codex-write" in out
+    wdata = json.loads(windsurf.read_text(encoding="utf-8"))
+    assert wdata["mcpServers"]["w"]["command"] == "agentguard"
+    assert wdata["mcpServers"]["w"]["args"] == ["mcp", "--", "node", "w.js"]
+    assert wdata["mcpServers"]["w"]["env"] == {"A": "b"}
+    assert windsurf.with_suffix(".json.bak").exists()
+    gdata = json.loads(gemini.read_text(encoding="utf-8"))
+    assert gdata["theme"] == "GitHub"
+    assert gdata["mcpServers"]["g"]["command"] == "agentguard"
+    assert gemini.with_suffix(".json.bak").exists()
+    assert codex.read_text(encoding="utf-8") == CODEX_OK_FOR_DOCTOR
+    assert not codex.with_suffix(".toml.bak").exists()
+    assert "1 warn · 0 fail — exit 0" in out
+
+    # opt-in: --fix --codex-write wraps the TOML in place -> all pass
+    code, out, _ = run(["doctor", "--fix", "--codex-write"], capsys)
+    assert code == 0
+    assert "[ok]   codex_mcp:" in out
+    text = codex.read_text(encoding="utf-8")
+    assert 'command = "agentguard"' in text
+    assert 'args = ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"]' in text
+    assert "# my codex config" in text
+    assert "model = \"gpt-5-codex\"" in text
+    assert "[mcp_servers.github.env]" in text and 'GITHUB_TOKEN = "env"' in text
+    assert codex.with_suffix(".toml.bak").read_text(encoding="utf-8") == CODEX_OK_FOR_DOCTOR
+    assert "11 pass · 0 warn · 0 fail — exit 0" in out
+
+    # idempotent second run
+    code, out, _ = run(["doctor", "--fix", "--codex-write", "--json"], capsys)
+    payload = json.loads(out)
+    assert payload["fixes_applied"] == []
+    assert payload["after"]["summary"] == {"pass": 11, "warn": 0, "fail": 0}
+
+
+def test_fix_never_overwrites_broken_codex_toml_even_with_codex_write(tmp_path, monkeypatch, capsys):
+    import agentguard.onboarding as onboarding
+
+    if onboarding._tomllib is None:
+        return  # scanner cannot detect invalid TOML (Python 3.9/3.10)
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    codex = home / ".codex" / "config.toml"
+    broken = "[mcp_servers.github\ncommand = "
+    write(codex, broken)
+    code, out, _ = run(["doctor", "--fix", "--codex-write", "--json"], capsys)
+    assert code == 1
+    payload = json.loads(out)
+    skipped = {item["check"]: item for item in payload["fixes_skipped"]}
+    assert "codex_mcp" in skipped
+    assert "FAIL:" in skipped["codex_mcp"]["detail"]
+    assert codex.read_text(encoding="utf-8") == broken
+    assert not codex.with_suffix(".toml.bak").exists()

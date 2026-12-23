@@ -3,7 +3,7 @@
   "name": "io.github.rhrjgkrwk/agentguard",
   "title": "AgentGuard",
   "description": "Runtime guardrails for AI coding agents: a stdio MCP proxy that redacts secrets/PII in tool results, refuses tool calls with leaked keys or destructive shell/SQL, and caps token spend, plus a repository scanner that grades a codebase and exports SARIF 2.1.0, audit/compliance reports (HTML/Markdown/JSON), built-in policy presets, pre-commit hooks and a one-command environment doctor (`agentguard doctor`).",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "repository": {
     "url": "https://github.com/rhrjgkrwk/agentguard",
     "source": "github"
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "agentguard",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

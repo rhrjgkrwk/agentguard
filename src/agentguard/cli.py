@@ -41,6 +41,7 @@ from .onboarding import (
     merge_pre_commit_config,
     pre_commit_hooks_block,
     scan_codex_config,
+    wrap_codex_config,
     write_github_workflow,
 )
 from .policy import Policy, template_policy
@@ -525,7 +526,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         targets.add("windsurf")
     if getattr(args, "gemini", False) or explicit_gemini:
         targets.add("gemini")
-    if getattr(args, "codex", False) or explicit_codex:
+    if getattr(args, "codex", False) or explicit_codex or getattr(args, "codex_write", False):
         targets.add("codex")
     if getattr(args, "github_action", False) or explicit_workflow:
         targets.add("github-action")
@@ -737,57 +738,114 @@ def cmd_init(args: argparse.Namespace) -> int:
         gm_report = merge_cursor_mcp(gemini_path, dry_run=dry_run, label="Gemini")
         lines.extend(_mcp_json_merge_lines(gm_report, "Gemini CLI", ".gemini/settings.json"))
 
-    # 9) Codex CLI config (~/.codex/config.toml) — read-only scan --------
+    # 9) Codex CLI config (~/.codex/config.toml) — scan or safe in-place wrap --
     if codex_path is not None:
-        scan = scan_codex_config(codex_path)
-        if not scan.exists:
-            lines.append(
-                f"  [note]  no Codex CLI config at {scan.path} — nothing to wrap; "
-                "paste this wrapped snippet into ~/.codex/config.toml"
-            )
-            lines.append("\n  wrapped TOML snippet for Codex CLI:")
-            for snippet_line in codex_example_snippet().splitlines():
-                lines.append("    " + snippet_line)
-        elif scan.parse_error:
-            lines.append(
-                f"  [skip]  Codex CLI config {scan.path} was not parsed ({scan.parse_error}) — left untouched"
-            )
-        else:
-            unwrapped = scan.unwrapped
-            for server in scan.servers:
-                if not server.is_stdio:
-                    lines.append(
-                        f"  [note]  Codex server {server.name!r} has no stdio command (remote url?); left as is"
-                    )
-            if unwrapped:
-                names = ", ".join(server.name for server in unwrapped)
+        if getattr(args, "codex_write", False):
+            wrap = wrap_codex_config(codex_path, dry_run=dry_run)
+            for note in wrap.notes:
+                lines.append(f"  [note]  {note}")
+            if wrap.action == "missing":
+                lines.append("  wrapped TOML snippet for Codex CLI:")
+                for snippet_line in codex_example_snippet().splitlines():
+                    lines.append("    " + snippet_line)
+            elif wrap.parse_error:
                 lines.append(
-                    f"  [warn]  Codex CLI config {scan.path}: {len(scan.wrapped)} wrapped · "
-                    f"{len(unwrapped)} stdio server(s) not wrapped: {names}"
+                    f"  [skip]  Codex CLI config {wrap.path} was not parsed ({wrap.parse_error}) — left untouched"
                 )
+            elif wrap.changed:
+                backup_note = f" · backup: {wrap.backup}" if wrap.backup else ""
+                verb = "would wrap" if wrap.action == "would-update" else "wrapped"
+                tag_w = "plan" if wrap.action == "would-update" else "ok"
                 lines.append(
-                    "          Codex TOML is never rewritten automatically — replace the command/args lines "
-                    "in each table with this wrapped snippet (env/cwd tables stay):"
+                    f"  [{tag_w}]    Codex CLI config: {verb} {len(wrap.wrapped)} server(s) in {wrap.path} "
+                    f"({', '.join(wrap.wrapped)} · {len(wrap.already_wrapped)} already wrapped · "
+                    f"{wrap.total_servers} server(s) kept{backup_note})"
                 )
-                for server in unwrapped:
-                    lines.append("\n  " + f"[mcp_servers.{server.name}] wrapped:")
-                    for snippet_line in codex_wrapped_snippet(server).splitlines():
+                if wrap.diff:
+                    lines.append("\n  diff:")
+                    for diff_line in wrap.diff.splitlines():
+                        lines.append("    " + diff_line)
+            elif wrap.unsupported:
+                lines.append(
+                    f"  [warn]  Codex CLI config {wrap.path}: {len(wrap.wrapped)} wrapped · "
+                    f"{len(wrap.unsupported)} server(s) could not be rewritten safely"
+                )
+            if wrap.unsupported and not wrap.parse_error:
+                if wrap.changed:
+                    lines.append("  [warn]  server(s) left untouched (manual snippet below):")
+                for item in wrap.unsupported:
+                    lines.append(f"          {item}")
+                lines.append(
+                    "          paste this wrapped snippet for the server(s) that were not rewritten:"
+                )
+                for snippet in wrap.snippets:
+                    for snippet_line in snippet.splitlines():
                         lines.append("    " + snippet_line)
-                lines.append("  [note]  no files were modified (Codex config is a non-destructive scan)")
-            else:
+                    lines.append("")
+                if lines and lines[-1] == "":
+                    lines.pop()
+            if wrap.action == "unchanged" and not wrap.unsupported:
                 lines.append(
-                    f"  [keep]  Codex CLI config already guarded: {scan.path} "
-                    f"({len(scan.wrapped)} stdio server(s) wrapped · {len(scan.servers)} server(s) total)"
+                    f"  [keep]  Codex CLI config already guarded: {wrap.path} "
+                    f"({len(wrap.already_wrapped)} stdio server(s) wrapped · {wrap.total_servers} server(s) total)"
                 )
-        if dry_run:
-            lines.append("  [note]  --dry-run: Codex config was only scanned; nothing was written")
+            if wrap.changed and not dry_run:
+                lines.append(
+                    "  [note]  only command/args lines were rewritten; env/cwd tables, comments and other tables kept"
+                )
+            if dry_run:
+                lines.append("  [note]  --dry-run: Codex config was not modified")
+        else:
+            scan = scan_codex_config(codex_path)
+            if not scan.exists:
+                lines.append(
+                    f"  [note]  no Codex CLI config at {scan.path} — nothing to wrap; "
+                    "paste this wrapped snippet into ~/.codex/config.toml"
+                )
+                lines.append("\n  wrapped TOML snippet for Codex CLI:")
+                for snippet_line in codex_example_snippet().splitlines():
+                    lines.append("    " + snippet_line)
+            elif scan.parse_error:
+                lines.append(
+                    f"  [skip]  Codex CLI config {scan.path} was not parsed ({scan.parse_error}) — left untouched"
+                )
+            else:
+                unwrapped = scan.unwrapped
+                for server in scan.servers:
+                    if not server.is_stdio:
+                        lines.append(
+                            f"  [note]  Codex server {server.name!r} has no stdio command (remote url?); left as is"
+                        )
+                if unwrapped:
+                    names = ", ".join(server.name for server in unwrapped)
+                    lines.append(
+                        f"  [warn]  Codex CLI config {scan.path}: {len(scan.wrapped)} wrapped · "
+                        f"{len(unwrapped)} stdio server(s) not wrapped: {names}"
+                    )
+                    lines.append(
+                        "          Codex TOML is never rewritten automatically — replace the command/args lines "
+                        "in each table with this wrapped snippet (env/cwd tables stay), "
+                        "or run `agentguard init --codex --codex-write` for a safe in-place wrap:"
+                    )
+                    for server in unwrapped:
+                        lines.append("\n  " + f"[mcp_servers.{server.name}] wrapped:")
+                        for snippet_line in codex_wrapped_snippet(server).splitlines():
+                            lines.append("    " + snippet_line)
+                    lines.append("  [note]  no files were modified (Codex config is a non-destructive scan)")
+                else:
+                    lines.append(
+                        f"  [keep]  Codex CLI config already guarded: {scan.path} "
+                        f"({len(scan.wrapped)} stdio server(s) wrapped · {len(scan.servers)} server(s) total)"
+                    )
+            if dry_run:
+                lines.append("  [note]  --dry-run: Codex config was only scanned; nothing was written")
 
     if dry_run:
         lines.append("\nNothing was written. Re-run without --dry-run to apply.")
     lines.append(
         "\nNext steps:\n"
         "  1. agentguard doctor --fix             # diagnose + auto-repair local config (--dry-run to preview)\n"
-        "  2. agentguard doctor                    # check hook, Cursor, policy, audit log, CI, pre-commit, budgets\n"
+        "  2. agentguard doctor                    # 11 checks: hook, Cursor/Windsurf/Gemini/Codex, policy, audit log, CI, pre-commit, budgets\n"
         "  3. agentguard scan . --format md        # full repository audit (grade A-F)\n"
         "  4. agentguard scan-diff --base main     # gate uncommitted/PR diffs\n"
         "  5. agentguard demo                      # 8 sample payloads\n"
@@ -1104,13 +1162,20 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     policy_path = Path(policy_arg).expanduser() if policy_arg else None
     settings_path = Path(args.settings_path).expanduser() if getattr(args, "settings_path", None) else None
     cursor_path = Path(args.cursor_path).expanduser() if getattr(args, "cursor_path", None) else None
+    windsurf_path = Path(args.windsurf_path).expanduser() if getattr(args, "windsurf_path", None) else None
+    gemini_path = Path(args.gemini_path).expanduser() if getattr(args, "gemini_path", None) else None
+    codex_path = Path(args.codex_path).expanduser() if getattr(args, "codex_path", None) else None
     workflow_path = Path(args.workflow_path).expanduser() if getattr(args, "workflow_path", None) else None
     pre_commit_path = Path(args.pre_commit_path).expanduser() if getattr(args, "pre_commit_path", None) else None
+    codex_write = bool(getattr(args, "codex_write", False))
     as_json = bool(getattr(args, "json", False))
     checks = run_checks(
         policy_path=policy_path,
         settings_path=settings_path,
         cursor_path=cursor_path,
+        windsurf_path=windsurf_path,
+        gemini_path=gemini_path,
+        codex_path=codex_path,
         workflow_path=workflow_path,
         pre_commit_path=pre_commit_path,
     )
@@ -1121,6 +1186,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             policy_path=policy_path,
             settings_path=settings_path,
             cursor_path=cursor_path,
+            windsurf_path=windsurf_path,
+            gemini_path=gemini_path,
+            codex_path=codex_path,
+            codex_write=codex_write,
             workflow_path=workflow_path,
             pre_commit_path=pre_commit_path,
             dry_run=dry_run,
@@ -1129,6 +1198,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             policy_path=policy_path,
             settings_path=settings_path,
             cursor_path=cursor_path,
+            windsurf_path=windsurf_path,
+            gemini_path=gemini_path,
+            codex_path=codex_path,
             workflow_path=workflow_path,
             pre_commit_path=pre_commit_path,
         )
@@ -1278,7 +1350,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument(
         "--codex-path",
-        help="Codex CLI config.toml to scan (implies --codex; default: ~/.codex/config.toml)",
+        help="Codex CLI config.toml to scan or wrap (implies --codex; default: ~/.codex/config.toml)",
+    )
+    init.add_argument(
+        "--codex-write",
+        "--write",
+        dest="codex_write",
+        action="store_true",
+        help="with --codex: safely rewrite unwrapped [mcp_servers.*] command/args lines in place (.bak backup, verified, idempotent; implies --codex)",
     )
     init.add_argument(
         "--target",
@@ -1402,7 +1481,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = sub.add_parser(
         "doctor",
-        help="diagnose the setup: hook, Cursor, policy, audit log, CI workflow, pre-commit, budgets; --fix auto-repairs WARN checks (exit 1 on FAIL)",
+        help="diagnose the setup: hook, Cursor/Windsurf/Gemini/Codex, policy, audit log, CI workflow, pre-commit, budgets; --fix auto-repairs WARN checks (exit 1 on FAIL)",
     )
     doctor.add_argument("--json", action="store_true", help="machine-readable JSON output")
     doctor.add_argument(
@@ -1410,6 +1489,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Claude Code settings.json to check (default: $CLAUDE_CONFIG_DIR/settings.json, else ~/.claude/settings.json)",
     )
     doctor.add_argument("--cursor-path", help="Cursor mcp.json to check (default: ./.cursor/mcp.json)")
+    doctor.add_argument(
+        "--windsurf-path",
+        help="Windsurf mcp_config.json to check (default: ~/.codeium/windsurf/mcp_config.json)",
+    )
+    doctor.add_argument(
+        "--gemini-path",
+        help="Gemini CLI settings.json to check (default: ~/.gemini/settings.json)",
+    )
+    doctor.add_argument(
+        "--codex-path",
+        help="Codex CLI config.toml to check (default: ~/.codex/config.toml)",
+    )
     doctor.add_argument(
         "--workflow-path",
         help="GitHub Actions workflow to check (default: ./.github/workflows/agentguard.yml)",
@@ -1425,7 +1516,12 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument(
         "--fix",
         action="store_true",
-        help="auto-repair WARN checks (hook merge, Cursor wrap, policy, workflow pin, pre-commit) with .bak backups; FAILs are never touched",
+        help="auto-repair WARN checks (hook merge, Cursor/Windsurf/Gemini wrap, policy, workflow pin, pre-commit) with .bak backups; FAILs are never touched",
+    )
+    doctor.add_argument(
+        "--codex-write",
+        action="store_true",
+        help="with --fix: also rewrite unwrapped Codex CLI TOML servers in place (off by default; a manual command is suggested instead)",
     )
     doctor.add_argument(
         "--dry-run",

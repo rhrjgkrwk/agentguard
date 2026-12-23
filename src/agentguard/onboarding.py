@@ -12,9 +12,12 @@ step that touches a file the user already owns, so it is done conservatively:
 
 from __future__ import annotations
 
+import copy
+import difflib
 import json
 import os
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -879,3 +882,385 @@ def codex_example_snippet() -> str:
         'command = "agentguard"\n'
         'args = ["mcp", "--", "<server-command>", "<args...>"]\n'
     )
+
+
+# ---------------------------------------------------------------------------
+# Codex CLI in-place wrapping (--codex-write)
+#
+# Only the ``command`` and ``args`` lines of a ``[mcp_servers.<name>]`` table are
+# rewritten, and only when they are simple single-line values. Everything else (comments,
+# blank lines, ``env``/``cwd`` sub-tables, other tables) stays byte-for-byte. The result is
+# re-parsed and compared with the expected document before an atomic replace, and the
+# original is always kept as ``<name>.bak``. Anything unusual — a multi-line args array,
+# an inline table, a server defined outside its own table — is left untouched with the
+# reason and the manual snippet.
+_CODEX_ANY_HEADER_RE = re.compile(r"^\s*\[")
+_CODEX_COMMAND_ASSIGN_RE = re.compile(r"^\s*command\s*=")
+_CODEX_ARGS_ASSIGN_RE = re.compile(r"^\s*args\s*=")
+_CODEX_COMMAND_STRING_RE = re.compile(
+    r'^(\s*)command\s*=\s*("(?:[^"\\]|\\.)*"|\'[^\']*\')(\s*#.*)?\s*$'
+)
+
+
+def _split_codex_line(line: str) -> tuple:
+    """Return ``(body, newline)`` keeping the original line ending."""
+    if line.endswith("\r\n"):
+        return line[:-2], "\r\n"
+    if line.endswith("\n"):
+        return line[:-1], "\n"
+    return line, ""
+
+
+def _parse_codex_args_line(body: str):
+    """Parse a single-line ``args = [...]`` assignment of flat string literals.
+
+    Returns ``(indent, items, comment)`` or ``None`` when the value spans several lines,
+    nests arrays/inline tables, mixes non-string items or has trailing junk — all cases
+    that are not safe to rewrite line-by-line.
+    """
+    match = re.match(r"^(\s*)args\s*=\s*", body)
+    if not match:
+        return None
+    indent = match.group(1)
+    rest = body[match.end() :]
+    if not rest.startswith("["):
+        return None
+    depth = 0
+    quote: Optional[str] = None
+    escaped = False
+    end: Optional[int] = None
+    for i, ch in enumerate(rest):
+        if quote is not None:
+            if quote == '"':
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    quote = None
+            elif ch == "'":
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "[":
+            depth += 1
+            if depth > 1:
+                return None  # nested array
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+    if end is None:
+        return None  # multi-line or unclosed array
+    tail = rest[end + 1 :]
+    comment = ""
+    if tail.strip():
+        if not tail.strip().startswith("#"):
+            return None
+        comment = tail.rstrip()
+    items = _parse_toml_string_array(rest[: end + 1])
+    # A non-string item (number/bool/inline table) makes the count drift from the parsed items.
+    inner = rest[1:end]
+    stripped = inner.strip()
+    if stripped:
+        # Count top-level commas + 1 to compare with parsed string items.
+        commas = 0
+        quote = None
+        escaped = False
+        for ch in inner:
+            if quote is not None:
+                if quote == '"':
+                    if escaped:
+                        escaped = False
+                    elif ch == "\\":
+                        escaped = True
+                    elif ch == '"':
+                        quote = None
+                elif ch == "'":
+                    quote = None
+                continue
+            if ch in ('"', "'"):
+                quote = ch
+            elif ch == ",":
+                commas += 1
+        # trailing comma does not add an item
+        expected_count = commas if stripped.endswith(",") else commas + 1
+        if len(items) != expected_count:
+            return None
+    return indent, items, comment
+
+
+@dataclass
+class _CodexSection:
+    name: str
+    start: int
+    end: int
+    command_line: Optional[int] = None
+    command_indent: str = ""
+    command_comment: str = ""
+    args_line: Optional[int] = None
+    args_indent: str = ""
+    args_items: Optional[List[str]] = None
+    args_comment: str = ""
+    problems: List[str] = field(default_factory=list)
+
+
+def _scan_codex_sections(lines: List[str]) -> Dict[str, _CodexSection]:
+    sections: Dict[str, _CodexSection] = {}
+    current: Optional[_CodexSection] = None
+    for index, line in enumerate(lines):
+        body, _newline = _split_codex_line(line)
+        header = _CODEX_SECTION_RE.match(body)
+        if header:
+            double_quoted, single_quoted, bare, trailing = header.groups()
+            if current is not None:
+                current.end = index
+                current = None
+            if trailing:
+                continue  # sub-table like [mcp_servers.NAME.env]
+            if double_quoted is not None:
+                name = _unescape_toml_basic(double_quoted)
+            elif single_quoted is not None:
+                name = single_quoted
+            else:
+                name = bare or ""
+            if name in sections:
+                sections[name].problems.append("duplicate table header")
+                current = sections[name]
+                continue
+            current = _CodexSection(name=name, start=index, end=len(lines))
+            sections[name] = current
+            continue
+        if _CODEX_ANY_HEADER_RE.match(body):
+            if current is not None:
+                current.end = index
+                current = None
+            continue
+        if current is None:
+            continue
+        if _CODEX_COMMAND_ASSIGN_RE.match(body):
+            if current.command_line is not None:
+                current.problems.append("duplicate command key")
+                continue
+            match = _CODEX_COMMAND_STRING_RE.match(body)
+            if not match:
+                current.problems.append("command is not a single-line string literal")
+                continue
+            current.command_line = index
+            current.command_indent = match.group(1)
+            current.command_comment = match.group(3) or ""
+            continue
+        if _CODEX_ARGS_ASSIGN_RE.match(body):
+            if current.args_line is not None:
+                current.problems.append("duplicate args key")
+                continue
+            parsed = _parse_codex_args_line(body)
+            if parsed is None:
+                current.problems.append("args is not a flat single-line string array")
+                continue
+            indent, items, comment = parsed
+            current.args_line = index
+            current.args_indent = indent
+            current.args_items = items
+            current.args_comment = comment
+    return sections
+
+
+@dataclass
+class CodexWrap:
+    path: Path
+    action: str  # updated | would-update | unchanged | kept | missing
+    backup: Optional[Path] = None
+    wrapped: List[str] = field(default_factory=list)
+    already_wrapped: List[str] = field(default_factory=list)
+    remote: List[str] = field(default_factory=list)
+    total_servers: int = 0
+    unsupported: List[str] = field(default_factory=list)
+    snippets: List[str] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)
+    diff: str = ""
+    parse_error: Optional[str] = None
+
+    @property
+    def changed(self) -> bool:
+        return self.action in ("updated", "would-update")
+
+
+def _verify_codex_rewrite(
+    text: str,
+    new_text: str,
+    original_data: Optional[Dict[str, Any]],
+    servers_table: Dict[str, Dict[str, Any]],
+    wrapped_args: Dict[str, List[str]],
+    force_scanner: bool,
+) -> bool:
+    if original_data is not None and _tomllib is not None and not force_scanner:
+        expected = copy.deepcopy(original_data)
+        table = expected.get("mcp_servers") or {}
+        for name, args in wrapped_args.items():
+            entry = table.get(name)
+            if not isinstance(entry, dict):
+                return False
+            entry["command"] = "agentguard"
+            entry["args"] = list(args)
+        try:
+            return _tomllib.loads(new_text) == expected
+        except Exception:
+            return False
+    scanned = _scan_codex_toml_lines(new_text)
+    if set(scanned) != set(servers_table):
+        return False
+    for name, entry in servers_table.items():
+        got = scanned.get(name) or {}
+        if name in wrapped_args:
+            if got.get("command") != "agentguard" or list(got.get("args") or []) != list(wrapped_args[name]):
+                return False
+        else:
+            if got.get("command") != entry.get("command") or list(got.get("args") or []) != list(entry.get("args") or []):
+                return False
+    return True
+
+
+def wrap_codex_config(path: Path, dry_run: bool = False, force_scanner: bool = False) -> CodexWrap:
+    """Safely wrap unwrapped ``[mcp_servers.<name>]`` stdio servers in a Codex TOML config.
+
+    Only the ``command`` and ``args`` lines of a plain table are replaced; comments, blank
+    lines, ``env``/``cwd`` sub-tables and every other table are kept exactly. Before saving,
+    the rewritten text is re-parsed and compared with the expected document and the original
+    is backed up to ``<name>.bak``. Anything that cannot be rewritten safely (multi-line args
+    array, inline table, server defined outside its own table) is reported in ``unsupported``
+    and left untouched. ``dry_run=True`` returns the diff and writes nothing.
+    """
+    path = Path(path).expanduser()
+    if not path.exists():
+        return CodexWrap(path=path, action="missing", notes=[f"no Codex CLI config at {path} — nothing to wrap"])
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return CodexWrap(path=path, action="kept", parse_error=f"cannot read: {exc}", notes=[f"cannot read {path}: {exc}"])
+
+    servers_table, _parser, parse_error = _load_codex_toml(text, force_scanner=force_scanner)
+    if parse_error:
+        return CodexWrap(
+            path=path,
+            action="kept",
+            parse_error=parse_error,
+            notes=[f"{path} was not parsed ({parse_error}) — left untouched"],
+        )
+    original_data: Optional[Dict[str, Any]] = None
+    if _tomllib is not None and not force_scanner:
+        original_data = _tomllib.loads(text)
+
+    result = CodexWrap(path=path, action="unchanged", total_servers=len(servers_table))
+    targets: List[tuple] = []
+    for name, entry in servers_table.items():
+        command = entry.get("command")
+        args = [str(arg) for arg in (entry.get("args") or [])]
+        if is_agentguard_wrapped({"command": command or "", "args": args}):
+            result.already_wrapped.append(str(name))
+        elif not (isinstance(command, str) and command.strip()):
+            result.remote.append(str(name))
+        else:
+            targets.append((str(name), command, args))
+    if not targets:
+        return result
+
+    lines = text.splitlines(keepends=True)
+    sections = _scan_codex_sections(lines)
+    edits: List[tuple] = []
+    wrapped_args: Dict[str, List[str]] = {}
+
+    for name, command, args in targets:
+        section = sections.get(name)
+        reasons: List[str] = []
+        if section is None:
+            reasons.append("defined outside a [mcp_servers.<name>] table")
+        else:
+            reasons.extend(section.problems)
+            if section.command_line is None and not section.problems:
+                reasons.append("command line not found")
+            if section.args_line is not None and section.args_items != args:
+                reasons.append("args line does not match the parsed TOML value")
+        if reasons:
+            result.unsupported.append(f"{name}: {', '.join(dict.fromkeys(reasons))}")
+            result.snippets.append(codex_wrapped_snippet(CodexServer(name=name, command=command, args=args)))
+            continue
+
+        assert section is not None  # for type checkers
+        new_args_list = ["mcp", "--", command, *args]
+        args_rendered = "[" + ", ".join(_toml_string(arg) for arg in new_args_list) + "]"
+        _body, cmd_newline = _split_codex_line(lines[section.command_line])  # type: ignore[index]
+        if not cmd_newline:
+            cmd_newline = "\n"
+        new_cmd = f'{section.command_indent}command = "agentguard"{section.command_comment}{cmd_newline}'
+        if section.args_line is not None:
+            args_newline = _split_codex_line(lines[section.args_line])[1] or "\n"
+            new_args = f"{section.args_indent}args = {args_rendered}{section.args_comment}{args_newline}"
+            edits.append((section.command_line, section.command_line + 1, [new_cmd]))
+            edits.append((section.args_line, section.args_line + 1, [new_args]))
+        else:
+            new_args = f"{section.command_indent}args = {args_rendered}\n"
+            edits.append((section.command_line, section.command_line + 1, [new_cmd, new_args]))
+
+        wrapped_args[name] = new_args_list
+        result.wrapped.append(name)
+
+    if not edits:
+        result.action = "kept"
+        result.notes.append("no Codex server could be rewritten safely — left untouched")
+        return result
+
+    new_lines = list(lines)
+    for start, end, replacement in sorted(edits, key=lambda item: item[0], reverse=True):
+        new_lines[start:end] = replacement
+    new_text = "".join(new_lines)
+
+    if not _verify_codex_rewrite(
+        text, new_text, original_data, servers_table, wrapped_args, force_scanner
+    ):
+        result.wrapped = []
+        result.action = "kept"
+        result.notes.append("rewrite did not verify after re-parsing — file left untouched")
+        return result
+
+    result.diff = "".join(
+        difflib.unified_diff(
+            text.splitlines(keepends=True),
+            new_text.splitlines(keepends=True),
+            fromfile=f"{path} (before)",
+            tofile=f"{path} (after)",
+            n=3,
+        )
+    )
+    backup = path.with_suffix(path.suffix + ".bak")
+    result.backup = backup
+    if dry_run:
+        result.action = "would-update"
+        return result
+
+    tmp: Optional[Path] = None
+    try:
+        backup.write_text(text, encoding="utf-8")
+        tmp = path.with_name(path.name + ".agentguard.tmp")
+        tmp.write_text(new_text, encoding="utf-8")
+        try:
+            os.chmod(tmp, stat.S_IMODE(os.stat(path).st_mode))
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except OSError as exc:
+        if tmp is not None:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+        result.wrapped = []
+        result.action = "kept"
+        result.backup = None
+        result.notes.append(f"could not write {path}: {exc} — left untouched")
+        return result
+    result.action = "updated"
+    return result

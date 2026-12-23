@@ -3,7 +3,7 @@
 # Every pull request and push is checked; a secret, PII or destructive SQL/shell line
 # added by the diff fails the job with exit code 2, and with summary: 'true' the grade /
 # block card is written to the job Step Summary. Set mode: scan to audit the whole repo.
-# The action is pinned to the release tag v0.6.0; use @main to track the latest commit.
+# The action is pinned to the release tag v0.7.0; use @main to track the latest commit.
 name: agentguard
 
 on:
@@ -23,7 +23,7 @@ jobs:
           fetch-depth: 0   # full history so the PR diff is computed against the merge-base
 
       - name: AgentGuard audit
-        uses: rhrjgkrwk/agentguard@v0.6.0
+        uses: rhrjgkrwk/agentguard@v0.7.0
         with:
           mode: scan            # diff (default, added PR lines only) | scan (whole repo, grade A-F)
           scan-path: .

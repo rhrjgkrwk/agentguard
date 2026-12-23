@@ -355,7 +355,7 @@ def test_github_action_writes_workflow_with_scan_and_summary(tmp_path, monkeypat
     workflow = tmp_path / ".github" / "workflows" / "agentguard.yml"
     assert workflow.exists()
     text = workflow.read_text(encoding="utf-8")
-    assert "uses: rhrjgkrwk/agentguard@v0.6.0" in text
+    assert "uses: rhrjgkrwk/agentguard@v0.7.0" in text
     assert "uses: rhrjgkrwk/agentguard@main" not in text  # pinned to the release tag, not @main
     assert "agentguard policy validate .agentguard.json" in text
     assert "if [ -f .agentguard.json ]" in text
@@ -397,7 +397,7 @@ def test_github_action_dry_run_writes_nothing(tmp_path, monkeypatch, capsys):
     assert code == 0
     assert "dry run" in out.lower()
     assert "would create" in out
-    assert "rhrjgkrwk/agentguard@v0.6.0" in out
+    assert "rhrjgkrwk/agentguard@v0.7.0" in out
     assert "agentguard policy validate .agentguard.json" in out
     assert "summary: 'true'" in out
     assert not (tmp_path / ".github").exists()
@@ -422,7 +422,7 @@ def test_github_action_keeps_foreign_workflow_and_force_backs_up(tmp_path, monke
     backup = workflow.with_suffix(".yml.bak")
     assert backup.exists()
     assert backup.read_text(encoding="utf-8") == original
-    assert "uses: rhrjgkrwk/agentguard@v0.6.0" in workflow.read_text(encoding="utf-8")
+    assert "uses: rhrjgkrwk/agentguard@v0.7.0" in workflow.read_text(encoding="utf-8")
 
 
 def test_workflow_path_flag_implies_github_action(tmp_path, monkeypatch, capsys):
@@ -431,7 +431,7 @@ def test_workflow_path_flag_implies_github_action(tmp_path, monkeypatch, capsys)
     code, out, _ = run(["init", "--workflow-path", str(custom)], capsys)
     assert code == 0
     assert custom.exists()
-    assert "uses: rhrjgkrwk/agentguard@v0.6.0" in custom.read_text(encoding="utf-8")
+    assert "uses: rhrjgkrwk/agentguard@v0.7.0" in custom.read_text(encoding="utf-8")
     assert not (tmp_path / ".github").exists()
 
 
@@ -485,7 +485,7 @@ def test_pre_commit_creates_config_with_hooks(tmp_path, monkeypatch, capsys):
     assert config.exists()
     text = config.read_text(encoding="utf-8")
     assert "repo: https://github.com/rhrjgkrwk/agentguard" in text
-    assert "rev: v0.6.0" in text
+    assert "rev: v0.7.0" in text
     assert "- id: agentguard-staged" in text
     assert "- id: agentguard-policy" in text
     assert "pre-commit config created" in out
@@ -518,7 +518,7 @@ def test_pre_commit_merges_into_existing_repos_keeps_backup_and_is_idempotent(tm
     assert "default_language_version:\n  python: python3.12\n" in text
     # the AgentGuard block sits inside repos:, before the next top-level key
     assert text.index("agentguard-staged") < text.index("default_language_version")
-    assert "rev: v0.6.0" in text
+    assert "rev: v0.7.0" in text
     backup = config.with_suffix(".yaml.bak")
     assert backup.exists()
     assert backup.read_text(encoding="utf-8") == original
@@ -546,7 +546,7 @@ def test_pre_commit_dry_run_writes_nothing(tmp_path, monkeypatch, capsys):
     assert code == 0
     assert "would create" in out
     assert "agentguard-staged, agentguard-policy" in out
-    assert "rev: v0.6.0" in out
+    assert "rev: v0.7.0" in out
     assert not config.exists()
     assert not (tmp_path / ".agentguard.json").exists()
 
@@ -901,3 +901,175 @@ def test_target_all_includes_windsurf_gemini_and_codex(tmp_path, monkeypatch, ca
     assert json.loads(gemini.read_text(encoding="utf-8"))["theme"] == "x"
     assert "not wrapped: github" in out
     assert codex.read_text(encoding="utf-8") == CODEX_FIXTURE
+
+
+# ---------------------------------------------------------------------------
+# Codex CLI safe in-place wrapping (init --codex --codex-write)
+CODEX_WRITE_FIXTURE = '''# Codex CLI config
+model = "gpt-5-codex"
+
+[mcp_servers.github]
+command = "npx"   # the github server
+args = ["-y", "@modelcontextprotocol/server-github"]  # keep this
+
+[mcp_servers.github.env]
+GITHUB_TOKEN = "env"
+
+[mcp_servers.files]
+command = "agentguard"
+args = ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+
+[mcp_servers.remote]
+url = "https://example.com/mcp"
+
+[profiles.default]
+model = "gpt-5-codex"
+'''
+
+
+def test_codex_write_wraps_single_line_server_preserves_everything_and_is_idempotent(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "codex" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(CODEX_WRITE_FIXTURE, encoding="utf-8")
+
+    code, out, _ = run(["init", "--codex-path", str(config), "--codex-write"], capsys)
+    assert code == 0
+    assert "[ok]    Codex CLI config: wrapped 1 server(s)" in out
+    assert "github" in out and "1 already wrapped" in out
+    assert "backup: " + str(config.with_suffix(".toml.bak")) in out
+    text = config.read_text(encoding="utf-8")
+    assert 'command = "agentguard"   # the github server' in text
+    assert 'args = ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"]  # keep this' in text
+    assert "# Codex CLI config" in text
+    assert 'model = "gpt-5-codex"' in text
+    assert "[mcp_servers.github.env]\nGITHUB_TOKEN = \"env\"" in text
+    assert "[mcp_servers.files]\ncommand = \"agentguard\"\nargs = [\"mcp\", \"--\", \"npx\", \"-y\", \"@modelcontextprotocol/server-filesystem\", \"/tmp\"]" in text
+    assert "[mcp_servers.remote]\nurl = \"https://example.com/mcp\"" in text
+    assert "[profiles.default]\nmodel = \"gpt-5-codex\"" in text
+    assert config.with_suffix(".toml.bak").read_text(encoding="utf-8") == CODEX_WRITE_FIXTURE
+
+    # second run: already guarded, no change
+    snapshot = config.read_text(encoding="utf-8")
+    code, out, _ = run(["init", "--codex-path", str(config), "--codex-write"], capsys)
+    assert code == 0
+    assert "Codex CLI config already guarded" in out
+    assert config.read_text(encoding="utf-8") == snapshot
+
+
+def test_codex_write_dry_run_prints_diff_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "codex" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(CODEX_WRITE_FIXTURE, encoding="utf-8")
+    code, out, _ = run(["init", "--codex-path", str(config), "--codex-write", "--dry-run"], capsys)
+    assert code == 0
+    assert "[plan]    Codex CLI config: would wrap 1 server(s)" in out
+    assert "diff:" in out
+    assert '-command = "npx"' in out
+    assert '+command = "agentguard"' in out
+    assert "--dry-run: Codex config was not modified" in out
+    assert config.read_text(encoding="utf-8") == CODEX_WRITE_FIXTURE
+    assert not config.with_suffix(".toml.bak").exists()
+
+
+def test_codex_write_inserts_args_when_absent(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config.toml"
+    original = '[mcp_servers.a]\ncommand = "node"\n\n[mcp_servers.a.env]\nX = "1"\n'
+    config.write_text(original, encoding="utf-8")
+    code, out, _ = run(["init", "--codex-path", str(config), "--codex-write"], capsys)
+    assert code == 0
+    text = config.read_text(encoding="utf-8")
+    assert 'command = "agentguard"\nargs = ["mcp", "--", "node"]\n\n[mcp_servers.a.env]\nX = "1"' in text
+
+
+def test_codex_write_skips_multiline_and_inline_tables_with_snippets(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config.toml"
+    config.write_text(CODEX_FIXTURE, encoding="utf-8")  # github has a multi-line args array
+    code, out, _ = run(["init", "--codex-path", str(config), "--codex-write"], capsys)
+    assert code == 0
+    assert "could not be rewritten safely" in out
+    assert "github: args is not a flat single-line string array" in out
+    assert 'args = ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"]' in out
+    assert config.read_text(encoding="utf-8") == CODEX_FIXTURE
+    assert not config.with_suffix(".toml.bak").exists()
+
+    inline = (
+        'mcp_servers = { foo = { command = "npx", args = ["-y", "srv"] } }\n'
+        'model = "gpt-5-codex"\n'
+    )
+    config.write_text(inline, encoding="utf-8")
+    code, out, _ = run(["init", "--codex-path", str(config), "--codex-write"], capsys)
+    assert code == 0
+    assert "defined outside a [mcp_servers.<name>] table" in out
+    assert config.read_text(encoding="utf-8") == inline
+    assert not config.with_suffix(".toml.bak").exists()
+
+    # one safe server + one multi-line server: the safe one is wrapped, the other stays byte-for-byte
+    mixed = (
+        '[mcp_servers.safe]\n'
+        'command = "node"\n'
+        'args = ["s.js"]\n'
+        '\n'
+        '[mcp_servers.pretty]\n'
+        'command = "npx"\n'
+        'args = [\n'
+        '  "-y",\n'
+        '  "srv",\n'
+        ']\n'
+    )
+    config.write_text(mixed, encoding="utf-8")
+    code, out, _ = run(["init", "--codex-path", str(config), "--codex-write"], capsys)
+    assert code == 0
+    assert "wrapped 1 server(s)" in out
+    assert "pretty: args is not a flat single-line string array" in out
+    text = config.read_text(encoding="utf-8")
+    assert 'command = "agentguard"\nargs = ["mcp", "--", "node", "s.js"]' in text
+    assert '[mcp_servers.pretty]\ncommand = "npx"\nargs = [\n  "-y",\n  "srv",\n]' in text
+
+
+def test_codex_write_invalid_toml_is_left_untouched(tmp_path, monkeypatch, capsys):
+    import agentguard.onboarding as onboarding
+
+    if onboarding._tomllib is None:
+        pytest.skip("tomllib is only present on Python 3.11+")
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config.toml"
+    broken = "[mcp_servers.github\ncommand = "
+    config.write_text(broken, encoding="utf-8")
+    code, out, _ = run(["init", "--codex-path", str(config), "--codex-write"], capsys)
+    assert code == 0
+    assert "was not parsed" in out and "left untouched" in out
+    assert config.read_text(encoding="utf-8") == broken
+    assert not config.with_suffix(".toml.bak").exists()
+
+
+def test_codex_write_scanner_fallback_agrees_with_tomllib(tmp_path):
+    from agentguard.onboarding import wrap_codex_config
+
+    config = tmp_path / "config.toml"
+    config.write_text(CODEX_WRITE_FIXTURE, encoding="utf-8")
+    scanned = wrap_codex_config(config, dry_run=True, force_scanner=True)
+    assert scanned.action == "would-update"
+    assert scanned.wrapped == ["github"]
+    assert scanned.already_wrapped == ["files"]
+    assert scanned.remote == ["remote"]
+    assert not config.with_suffix(".toml.bak").exists()
+
+    real = wrap_codex_config(config, dry_run=False, force_scanner=True)
+    assert real.action == "updated"
+    text = config.read_text(encoding="utf-8")
+    assert 'command = "agentguard"   # the github server' in text
+    assert 'args = ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"]  # keep this' in text
+
+
+def test_codex_write_missing_config_creates_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    code, out, _ = run(["init", "--codex", "--codex-write"], capsys)
+    assert code == 0
+    assert "no Codex CLI config" in out
+    assert not (home / ".codex").exists()

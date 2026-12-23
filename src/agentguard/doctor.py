@@ -5,21 +5,26 @@ One command checks the parts of an AgentGuard installation people actually get s
 1. the AgentGuard / rules.json / Python versions,
 2. the Claude Code ``PreToolUse`` hook in ``~/.claude/settings.json``,
 3. Cursor ``.cursor/mcp.json`` wrapping (when the file exists),
-4. the active policy (``./.agentguard.json`` or ``~/.agentguard/policy.json``) and its
+4. Windsurf ``~/.codeium/windsurf/mcp_config.json`` wrapping,
+5. Gemini CLI ``~/.gemini/settings.json`` wrapping,
+6. Codex CLI ``~/.codex/config.toml`` ``[mcp_servers.*]`` wrapping,
+7. the active policy (``./.agentguard.json`` or ``~/.agentguard/policy.json``) and its
    ``agentguard policy validate`` result,
-5. the audit log ``~/.agentguard/audit.jsonl`` (writable? how many events?),
-6. the GitHub Actions workflow ``.github/workflows/agentguard.yml`` and its action pin,
-7. the pre-commit config ``.pre-commit-config.yaml`` and its AgentGuard hooks,
-8. the SpendGuard budgets (``session_usd`` / ``daily_usd``).
+8. the audit log ``~/.agentguard/audit.jsonl`` (writable? how many events?), 
+9. the GitHub Actions workflow ``.github/workflows/agentguard.yml`` and its action pin,
+10. the pre-commit config ``.pre-commit-config.yaml`` and its AgentGuard hooks,
+11. the SpendGuard budgets (``session_usd`` / ``daily_usd``).
 
 Every check is ``PASS``, ``WARN`` or ``FAIL`` and carries a concrete fix command. The
 command exits 1 when any check FAILs, so it can gate an onboarding script or a CI step.
 
 ``agentguard doctor --fix [--dry-run]`` applies the narrow, reversible fixes for WARN
-checks — Claude hook merge, Cursor MCP wrapping, ``balanced`` policy file, workflow tag pin
-or template, pre-commit merge — each with a ``.bak`` backup and never touching a FAIL
-(broken JSON, invalid policy, unwritable log), then re-runs the checks and reports the
-before → after summary. ``--dry-run`` plans the fixes and writes zero files.
+checks — Claude hook merge, Cursor/Windsurf/Gemini MCP wrapping, ``balanced`` policy file,
+workflow tag pin or template, pre-commit merge — each with a ``.bak`` backup and never
+touching a FAIL (broken JSON/TOML, invalid policy, unwritable log), then re-runs the
+checks and reports the before → after summary. ``--dry-run`` plans the fixes and writes
+zero files. Codex TOML is skipped with a manual ``init --codex --codex-write`` command
+unless ``--codex-write`` is passed to ``doctor --fix`` as well.
 """
 
 from __future__ import annotations
@@ -40,13 +45,18 @@ from .onboarding import (
     PRE_COMMIT_HOOK_IDS,
     PRE_COMMIT_MARKER,
     default_claude_settings_path,
+    default_codex_config_path,
     default_cursor_mcp_path,
+    default_gemini_settings_path,
     default_pre_commit_path,
+    default_windsurf_mcp_path,
     default_workflow_path,
     is_agentguard_wrapped,
     merge_claude_hook,
     merge_cursor_mcp,
     merge_pre_commit_config,
+    scan_codex_config,
+    wrap_codex_config,
     write_github_workflow,
 )
 from .policy import Policy, default_home
@@ -212,6 +222,119 @@ def _check_cursor(path: Path) -> Check:
         return Check("cursor_mcp", title, PASS, detail)
     return Check(
         "cursor_mcp",
+        title,
+        PASS,
+        f"{path}: only remote/url-only server(s) ({', '.join(remote)}); the stdio proxy does not apply",
+    )
+
+
+def _check_mcp_json(check_id: str, title: str, path: Path, init_cmd: str) -> Check:
+    """Shared Windsurf / Gemini ``mcpServers`` check (same rules as Cursor).
+
+    Missing file → PASS (not installed / no config); url-only servers → PASS; a guarded
+    stdio server → PASS; an unwrapped stdio server → WARN with the init command; broken
+    JSON → FAIL (never overwritten by --fix).
+    """
+    if not path.exists():
+        return Check(check_id, title, PASS, f"no {path} — not installed / no config")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace") or "{}")
+    except (OSError, json.JSONDecodeError) as exc:
+        return Check(
+            check_id,
+            title,
+            FAIL,
+            f"{path} is not readable JSON ({exc})",
+            f"fix {path}, then run: {init_cmd}",
+        )
+    if not isinstance(data, dict):
+        return Check(
+            check_id,
+            title,
+            FAIL,
+            f"{path} root is not a JSON object",
+            f"fix {path}, then run: {init_cmd}",
+        )
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict) or not servers:
+        return Check(check_id, title, PASS, f"{path} has no MCP servers")
+    wrapped: List[str] = []
+    unwrapped: List[str] = []
+    remote: List[str] = []
+    for name, entry in servers.items():
+        if not isinstance(entry, dict):
+            continue
+        if is_agentguard_wrapped(entry):
+            wrapped.append(str(name))
+            continue
+        command = entry.get("command")
+        if isinstance(command, str) and command.strip():
+            unwrapped.append(str(name))
+        else:
+            remote.append(str(name))
+    if unwrapped:
+        return Check(
+            check_id,
+            title,
+            WARN,
+            f"{path}: {len(wrapped)} wrapped · {len(unwrapped)} stdio server(s) not wrapped: {', '.join(unwrapped)}",
+            init_cmd,
+        )
+    if wrapped:
+        detail = f"{path}: {len(wrapped)} stdio server(s) wrapped through agentguard mcp"
+        if remote:
+            detail += f" · {len(remote)} remote/url-only server(s) kept"
+        return Check(check_id, title, PASS, detail)
+    return Check(
+        check_id,
+        title,
+        PASS,
+        f"{path}: only remote/url-only server(s) ({', '.join(remote)}); the stdio proxy does not apply",
+    )
+
+
+def _check_windsurf(path: Path) -> Check:
+    return _check_mcp_json("windsurf_mcp", "Windsurf MCP config", path, "agentguard init --windsurf")
+
+
+def _check_gemini(path: Path) -> Check:
+    return _check_mcp_json("gemini_mcp", "Gemini CLI MCP config", path, "agentguard init --gemini")
+
+
+def _check_codex(path: Path) -> Check:
+    title = "Codex CLI config (TOML)"
+    if not path.exists():
+        return Check("codex_mcp", title, PASS, f"no {path} — not installed / no config")
+    scan = scan_codex_config(path)
+    if scan.parse_error:
+        return Check(
+            "codex_mcp",
+            title,
+            FAIL,
+            f"{path} is not readable TOML ({scan.parse_error})",
+            f"fix {path}, then run: agentguard init --codex --codex-write",
+        )
+    servers = scan.servers
+    if not servers:
+        return Check("codex_mcp", title, PASS, f"{path} has no MCP servers")
+    wrapped = [server.name for server in scan.wrapped]
+    unwrapped = [server.name for server in scan.unwrapped]
+    remote = [server.name for server in scan.remote]
+    if unwrapped:
+        return Check(
+            "codex_mcp",
+            title,
+            WARN,
+            f"{path}: {len(wrapped)} wrapped · {len(unwrapped)} stdio server(s) not wrapped: {', '.join(unwrapped)}",
+            "agentguard init --codex --codex-write",
+        )
+    if wrapped:
+        detail = f"{path}: {len(wrapped)} stdio server(s) wrapped through agentguard mcp"
+        if remote:
+            detail += f" · {len(remote)} remote/url-only server(s) kept"
+        return Check("codex_mcp", title, PASS, detail)
+    return Check(
+        "codex_mcp",
         title,
         PASS,
         f"{path}: only remote/url-only server(s) ({', '.join(remote)}); the stdio proxy does not apply",
@@ -401,6 +524,9 @@ class DoctorPaths:
     policy: Optional[Path]
     settings: Path
     cursor: Path
+    windsurf: Path
+    gemini: Path
+    codex: Path
     workflow: Path
     pre_commit: Path
 
@@ -409,6 +535,9 @@ def resolve_paths(
     policy_path: Optional[Path] = None,
     settings_path: Optional[Path] = None,
     cursor_path: Optional[Path] = None,
+    windsurf_path: Optional[Path] = None,
+    gemini_path: Optional[Path] = None,
+    codex_path: Optional[Path] = None,
     workflow_path: Optional[Path] = None,
     pre_commit_path: Optional[Path] = None,
     cwd: Optional[Path] = None,
@@ -422,6 +551,9 @@ def resolve_paths(
         policy=Path(policy_path).expanduser() if policy_path is not None else None,
         settings=Path(settings_path).expanduser() if settings_path is not None else default_claude_settings_path(),
         cursor=Path(cursor_path).expanduser() if cursor_path is not None else default_cursor_mcp_path(base),
+        windsurf=Path(windsurf_path).expanduser() if windsurf_path is not None else default_windsurf_mcp_path(),
+        gemini=Path(gemini_path).expanduser() if gemini_path is not None else default_gemini_settings_path(),
+        codex=Path(codex_path).expanduser() if codex_path is not None else default_codex_config_path(),
         workflow=Path(workflow_path).expanduser() if workflow_path is not None else default_workflow_path(base),
         pre_commit=Path(pre_commit_path).expanduser() if pre_commit_path is not None else default_pre_commit_path(base),
     )
@@ -431,6 +563,9 @@ def run_checks(
     policy_path: Optional[Path] = None,
     settings_path: Optional[Path] = None,
     cursor_path: Optional[Path] = None,
+    windsurf_path: Optional[Path] = None,
+    gemini_path: Optional[Path] = None,
+    codex_path: Optional[Path] = None,
     workflow_path: Optional[Path] = None,
     pre_commit_path: Optional[Path] = None,
     cwd: Optional[Path] = None,
@@ -440,6 +575,9 @@ def run_checks(
         policy_path=policy_path,
         settings_path=settings_path,
         cursor_path=cursor_path,
+        windsurf_path=windsurf_path,
+        gemini_path=gemini_path,
+        codex_path=codex_path,
         workflow_path=workflow_path,
         pre_commit_path=pre_commit_path,
         cwd=cwd,
@@ -455,6 +593,9 @@ def run_checks(
         _check_version(),
         _check_claude_hook(paths.settings),
         _check_cursor(paths.cursor),
+        _check_windsurf(paths.windsurf),
+        _check_gemini(paths.gemini),
+        _check_codex(paths.codex),
         _check_policy(paths.policy, paths.base, paths.home),
         _check_audit_log(paths.home),
         _check_workflow(paths.workflow),
@@ -497,7 +638,11 @@ def _fix_claude_hook(check: Check, path: Path, dry_run: bool) -> "Fix":
 
 
 def _fix_cursor(check: Check, path: Path, dry_run: bool) -> "Fix":
-    report = merge_cursor_mcp(path, dry_run=dry_run)
+    return _fix_mcp_json(check, path, dry_run, "Cursor")
+
+
+def _fix_mcp_json(check: Check, path: Path, dry_run: bool, label: str) -> "Fix":
+    report = merge_cursor_mcp(path, dry_run=dry_run, label=label)
     if not report.changed:
         return _skip(check, f"no unwrapped stdio server in {report.path}")
     wrapped_names = ", ".join(report.wrapped) if report.wrapped else "none"
@@ -509,6 +654,37 @@ def _fix_cursor(check: Check, path: Path, dry_run: bool) -> "Fix":
     if report.notes:
         detail += " · " + "; ".join(report.notes)
     return _applied(check, dry_run, report.action, report.path, detail, report.backup)
+
+
+def _fix_codex(check: Check, path: Path, dry_run: bool, codex_write: bool) -> "Fix":
+    if not codex_write:
+        return _skip(
+            check,
+            "Codex TOML is not rewritten by doctor --fix unless --codex-write is passed — left untouched",
+            manual="agentguard init --codex --codex-write",
+        )
+    report = wrap_codex_config(path, dry_run=dry_run)
+    if report.parse_error:
+        return _skip(check, f"FAIL: {report.parse_error} — not touched")
+    if report.changed:
+        names = ", ".join(report.wrapped) if report.wrapped else "none"
+        verb = "would wrap" if dry_run else "wrapped"
+        detail = (
+            f"{verb} {len(report.wrapped)} server(s) in {report.path} ({names}) · "
+            f"{len(report.already_wrapped)} already wrapped · {report.total_servers} server(s) kept"
+        )
+        if report.unsupported:
+            detail += " · skipped: " + "; ".join(report.unsupported)
+        if report.notes:
+            detail += " · " + "; ".join(report.notes)
+        return _applied(check, dry_run, report.action, report.path, detail, report.backup)
+    if report.unsupported:
+        return _skip(
+            check,
+            "could not rewrite safely: " + "; ".join(report.unsupported),
+            manual="agentguard init --codex --codex-write",
+        )
+    return _skip(check, f"no unwrapped stdio server in {report.path}")
 
 
 def _fix_policy(check: Check, paths: DoctorPaths, dry_run: bool) -> "Fix":
@@ -609,6 +785,10 @@ def apply_fixes(
     policy_path: Optional[Path] = None,
     settings_path: Optional[Path] = None,
     cursor_path: Optional[Path] = None,
+    windsurf_path: Optional[Path] = None,
+    gemini_path: Optional[Path] = None,
+    codex_path: Optional[Path] = None,
+    codex_write: bool = False,
     workflow_path: Optional[Path] = None,
     pre_commit_path: Optional[Path] = None,
     cwd: Optional[Path] = None,
@@ -624,6 +804,9 @@ def apply_fixes(
         policy_path=policy_path,
         settings_path=settings_path,
         cursor_path=cursor_path,
+        windsurf_path=windsurf_path,
+        gemini_path=gemini_path,
+        codex_path=codex_path,
         workflow_path=workflow_path,
         pre_commit_path=pre_commit_path,
         cwd=cwd,
@@ -632,6 +815,9 @@ def apply_fixes(
     handlers: Dict[str, Callable[[Check], Fix]] = {
         "claude_hook": lambda check: _fix_claude_hook(check, paths.settings, dry_run),
         "cursor_mcp": lambda check: _fix_cursor(check, paths.cursor, dry_run),
+        "windsurf_mcp": lambda check: _fix_mcp_json(check, paths.windsurf, dry_run, "Windsurf"),
+        "gemini_mcp": lambda check: _fix_mcp_json(check, paths.gemini, dry_run, "Gemini"),
+        "codex_mcp": lambda check: _fix_codex(check, paths.codex, dry_run, codex_write),
         "policy": lambda check: _fix_policy(check, paths, dry_run),
         "workflow": lambda check: _fix_workflow(check, paths.workflow, dry_run),
         "pre_commit": lambda check: _fix_pre_commit(check, paths.pre_commit, dry_run),

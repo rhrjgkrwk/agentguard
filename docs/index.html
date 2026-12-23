@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://rhrjgkrwk.github.io/agentguard/" />
 <meta name="twitter:card" content="summary" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2335e08a'/%3E%3Cpath d='M16 6l8 3v7c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V9l8-3z' fill='%23071310'/%3E%3C/svg%3E" />
-<link rel="stylesheet" href="assets/site.css?v=0.6.0-1" />
+<link rel="stylesheet" href="assets/site.css?v=0.7.0-1" />
 </head>
 <body>
 
@@ -55,12 +55,14 @@
         <p class="lede">
           AgentGuard sits between Claude Code, Cursor and any MCP client and the systems they touch.
           It blocks leaked credentials, destructive shell and SQL, and runaway token spend —
-          locally, in a few milliseconds, with an audit trail you own. New in 0.6.0:
-          <code>agentguard doctor --fix</code> diagnoses the whole setup in one command — eight
-          checks, including pre-commit — and repairs every WARN it can (hook, Cursor wrap, policy,
-          workflow tag pin, pre-commit merge) with <code>.bak</code> backups, then re-checks and prints
-          <b>before → after</b>. And <code>agentguard init --windsurf | --gemini | --codex</code>
-          extends the same guard to Windsurf, Gemini CLI and Codex CLI, on top of Claude Code and Cursor.
+          locally, in a few milliseconds, with an audit trail you own. New in 0.7.0:
+          <code>agentguard doctor --fix</code> now checks <b>11</b> parts of the setup — adding
+          Windsurf, Gemini CLI and Codex CLI — and repairs every WARN it can (hook, Cursor/Windsurf/Gemini
+          MCP wrap, policy, workflow tag pin, pre-commit merge) with <code>.bak</code> backups, then
+          re-checks and prints <b>before → after</b>. And <code>agentguard init --codex --codex-write</code>
+          wraps Codex CLI <code>~/.codex/config.toml</code> servers in place safely: only the
+          <code>command</code>/<code>args</code> lines change, comments and <code>env</code> tables stay,
+          and the rewrite is re-parsed and verified before an atomic replace.
         </p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#demo">Test the rule engine <small>↓ no install</small></a>
@@ -355,11 +357,11 @@ $ agentguard report <span class="g">--format html --out audit-report.html</span>
 $ agentguard report <span class="g">--scan-json scan.json --format md</span></pre>
         </div>
         <div class="code-card">
-          <div class="chead"><span>GitHub Step Summary card · action summary: 'true'</span><button class="copy" data-copy="- uses: rhrjgkrwk/agentguard@v0.6.0&#10;  with:&#10;    mode: scan&#10;    summary: 'true'">copy</button></div>
+          <div class="chead"><span>GitHub Step Summary card · action summary: 'true'</span><button class="copy" data-copy="- uses: rhrjgkrwk/agentguard@v0.7.0&#10;  with:&#10;    mode: scan&#10;    summary: 'true'">copy</button></div>
           <pre><span class="c"># appended to $GITHUB_STEP_SUMMARY on passing AND failing runs</span>
 # <span class="g">🛡️ AgentGuard security audit — `.`</span>
 #
-# <span class="y">**Grade C** (60/100) · **BLOCK** · AgentGuard 0.6.0 · 2026-12-21</span>
+# <span class="y">**Grade C** (60/100) · **BLOCK** · AgentGuard 0.7.0 · 2026-12-21</span>
 #
 # | Metric | Value |
 # | --- | --- |
@@ -506,43 +508,46 @@ $ agentguard policy validate .agentguard.json
     </div>
   </section>
 
-  <!-- ============================ DOCTOR (0.6.0) ============================ -->
+  <!-- ============================ DOCTOR (0.7.0) ============================ -->
   <section id="doctor">
     <div class="wrap">
       <div class="section-head">
-        <div class="kicker">New in 0.6.0 · one-command diagnosis + auto-repair</div>
+        <div class="kicker">Updated in 0.7.0 · 11 checks · one-command diagnosis + auto-repair</div>
         <h2>Something not firing? <code>agentguard doctor --fix</code> repairs it</h2>
-        <p>One command checks the eight parts people actually get stuck on: the Claude Code <code>PreToolUse</code> hook in <code>~/.claude/settings.json</code>, Cursor <code>.cursor/mcp.json</code> wrapping, the active policy (<code>./.agentguard.json</code> or <code>~/.agentguard/policy.json</code>) and whether <code>agentguard policy validate</code> passes, the audit log <code>~/.agentguard/audit.jsonl</code> (writable? how many events?), your <code>.github/workflows/agentguard.yml</code> action pin, the <code>.pre-commit-config.yaml</code> AgentGuard hooks, and the SpendGuard budgets (<code>session_usd</code> / <code>daily_usd</code>). Every line is <code>[PASS]</code>, <code>[WARN]</code> or <code>[FAIL]</code> with a concrete fix command; exit code <b>1</b> when any check FAILs. <code>--fix</code> applies the reversible WARN fixes — Claude hook merge, Cursor wrapping, <code>balanced</code> policy file, workflow template or tag pin, pre-commit merge — each with a <code>.bak</code> backup, then re-runs the checks and prints the <b>before → after</b> summary. Broken JSON, an invalid policy or an unwritable log (FAIL) is never overwritten; it is skipped with the reason and a manual command. <code>--dry-run</code> plans every fix and writes zero files; <code>--json</code> adds <code>before</code>, <code>after</code>, <code>fixes_applied</code> and <code>fixes_skipped</code>.</p>
+        <p>One command checks the eleven parts people actually get stuck on: the Claude Code <code>PreToolUse</code> hook in <code>~/.claude/settings.json</code>, Cursor <code>.cursor/mcp.json</code> wrapping, Windsurf <code>~/.codeium/windsurf/mcp_config.json</code> wrapping, Gemini CLI <code>~/.gemini/settings.json</code> wrapping, Codex CLI <code>~/.codex/config.toml</code> <code>[mcp_servers.*]</code> wrapping, the active policy (<code>./.agentguard.json</code> or <code>~/.agentguard/policy.json</code>) and whether <code>agentguard policy validate</code> passes, the audit log <code>~/.agentguard/audit.jsonl</code> (writable? how many events?), your <code>.github/workflows/agentguard.yml</code> action pin, the <code>.pre-commit-config.yaml</code> AgentGuard hooks, and the SpendGuard budgets (<code>session_usd</code> / <code>daily_usd</code>). Every line is <code>[PASS]</code>, <code>[WARN]</code> or <code>[FAIL]</code> with a concrete fix command; exit code <b>1</b> when any check FAILs. <code>--fix</code> applies the reversible WARN fixes — Claude hook merge, Cursor/Windsurf/Gemini MCP wrapping, <code>balanced</code> policy file, workflow template or tag pin, pre-commit merge — each with a <code>.bak</code> backup, then re-runs the checks and prints the <b>before → after</b> summary. Codex TOML stays untouched by default (a manual <code>agentguard init --codex --codex-write</code> command is suggested); pass <code>--codex-write</code> to <code>doctor --fix</code> to include the safe in-place wrap. Missing config files are <code>PASS</code> (“not installed / no config”); broken JSON/TOML, an invalid policy or an unwritable log (FAIL) is never overwritten — it is skipped with the reason and a manual command. <code>--dry-run</code> plans every fix and writes zero files; <code>--json</code> adds <code>before</code>, <code>after</code>, <code>fixes_applied</code> and <code>fixes_skipped</code>.</p>
       </div>
       <div class="install-grid">
         <div class="code-card">
           <div class="chead"><span>terminal · agentguard doctor</span><button class="copy" data-copy="agentguard doctor&#10;agentguard doctor --fix --dry-run&#10;agentguard doctor --fix&#10;agentguard doctor --json">copy</button></div>
           <pre>$ agentguard doctor
-AgentGuard <span class="g">0.6.0</span> · doctor
-  <span class="g">[PASS]</span> AgentGuard &amp; Python — AgentGuard 0.6.0 · rules.json 0.6.0 · Python 3.12.3
+AgentGuard <span class="g">0.7.0</span> · doctor
+  <span class="g">[PASS]</span> AgentGuard &amp; Python — AgentGuard 0.7.0 · rules.json 0.7.0 · Python 3.12.3
   <span class="g">[PASS]</span> Claude Code hook — PreToolUse hook installed in ~/.claude/settings.json (1 AgentGuard entry, 1 PreToolUse entries)
   <span class="g">[PASS]</span> Cursor MCP config — .cursor/mcp.json: 2 stdio server(s) wrapped through agentguard mcp
+  <span class="g">[PASS]</span> Windsurf MCP config — ~/.codeium/windsurf/mcp_config.json: 1 stdio server(s) wrapped through agentguard mcp
+  <span class="g">[PASS]</span> Gemini CLI MCP config — ~/.gemini/settings.json: 2 stdio server(s) wrapped through agentguard mcp · 1 remote/url-only server(s) kept
+  <span class="g">[PASS]</span> Codex CLI config (TOML) — ~/.codex/config.toml: 1 stdio server(s) wrapped through agentguard mcp
   <span class="g">[PASS]</span> Policy file — .agentguard.json valid (20 override(s), 0 disabled, 1 extra detector(s))
   <span class="g">[PASS]</span> Audit log — ~/.agentguard/audit.jsonl writable · 128 event(s)
   <span class="y">[WARN]</span> GitHub Actions workflow — .github/workflows/agentguard.yml uses rhrjgkrwk/agentguard@main — pin a release tag for reproducible CI · policy validate step: yes
-         fix: replace @main with @v0.6.0 (uses: rhrjgkrwk/agentguard@v0.6.0)
-  <span class="g">[PASS]</span> pre-commit config — .pre-commit-config.yaml references rhrjgkrwk/agentguard (hooks: agentguard-staged, agentguard-policy · rev: v0.6.0)
+         fix: replace @main with @v0.7.0 (uses: rhrjgkrwk/agentguard@v0.7.0)
+  <span class="g">[PASS]</span> pre-commit config — .pre-commit-config.yaml references rhrjgkrwk/agentguard (hooks: agentguard-staged, agentguard-policy · rev: v0.7.0)
   <span class="g">[PASS]</span> SpendGuard budgets — session $2.00 · daily $10.00 · warn at 75% (.agentguard.json)
 
-7 pass · 1 warn · 0 fail — exit 0</pre>
+10 pass · 1 warn · 0 fail — exit 0</pre>
         </div>
         <div class="code-card">
-          <div class="chead"><span>--fix --json · before / after + fixes_applied / fixes_skipped</span><button class="copy" data-copy="agentguard doctor --fix --json&#10;agentguard doctor --settings-path ~/.claude/settings.json&#10;agentguard doctor --cursor-path .cursor/mcp.json --workflow-path .github/workflows/agentguard.yml --pre-commit-path .pre-commit-config.yaml">copy</button></div>
+          <div class="chead"><span>--fix --json · before / after + fixes_applied / fixes_skipped</span><button class="copy" data-copy="agentguard doctor --fix --json&#10;agentguard doctor --settings-path ~/.claude/settings.json&#10;agentguard doctor --cursor-path .cursor/mcp.json --windsurf-path ~/.codeium/windsurf/mcp_config.json --gemini-path ~/.gemini/settings.json --codex-path ~/.codex/config.toml&#10;agentguard doctor --workflow-path .github/workflows/agentguard.yml --pre-commit-path .pre-commit-config.yaml">copy</button></div>
           <pre>$ agentguard doctor <span class="g">--fix --json</span>
 {
   "tool": "agentguard",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "ok": true,
   "exit_code": 0,
   "dry_run": false,
-  "summary": { "pass": 8, "warn": 0, "fail": 0 },
-  "before": { "summary": { "pass": 4, "warn": 4, "fail": 0 }, "exit_code": 0, "checks": [ ... ] },
-  "after":  { "summary": { "pass": 8, "warn": 0, "fail": 0 }, "exit_code": 0, "checks": [ ... ] },
+  "summary": { "pass": 11, "warn": 0, "fail": 0 },
+  "before": { "summary": { "pass": 7, "warn": 4, "fail": 0 }, "exit_code": 0, "checks": [ ... ] },
+  "after":  { "summary": { "pass": 11, "warn": 0, "fail": 0 }, "exit_code": 0, "checks": [ ... ] },
   "fixes_applied": [
     { "check": "claude_hook", "status": "applied", "action": "created", "path": "~/.claude/settings.json", "backup": "" },
     { "check": "policy", "status": "applied", "action": "created", "path": ".agentguard.json", "backup": "" },
@@ -552,23 +557,25 @@ AgentGuard <span class="g">0.6.0</span> · doctor
   "fixes_skipped": [],
   "checks": [
     { "id": "pre_commit", "title": "pre-commit config", "status": "PASS",
-      "detail": ".pre-commit-config.yaml references rhrjgkrwk/agentguard (hooks: agentguard-staged, agentguard-policy · rev: v0.6.0)",
+      "detail": ".pre-commit-config.yaml references rhrjgkrwk/agentguard (hooks: agentguard-staged, agentguard-policy · rev: v0.7.0)",
       "fix": "" }
   ]
 }
 <span class="c"># exit code: 0 when no check FAILs, 1 when at least one does</span>
-<span class="c"># checks: version · claude_hook · cursor_mcp · policy · audit_log · workflow · pre_commit · spend_budget</span>
-<span class="c"># FAIL checks (broken JSON, invalid policy, unwritable log) are never touched: fixes_skipped carries the reason + manual command</span></pre>
+<span class="c"># checks: version · claude_hook · cursor_mcp · windsurf_mcp · gemini_mcp · codex_mcp · policy · audit_log · workflow · pre_commit · spend_budget</span>
+<span class="c"># FAIL checks (broken JSON/TOML, invalid policy, unwritable log) are never touched: fixes_skipped carries the reason + manual command</span>
+<span class="c"># codex_mcp is skipped with the manual init --codex --codex-write command unless --codex-write is passed to doctor --fix</span></pre>
         </div>
       </div>
       <div class="video-meta">
-        <span class="action-badge">8 checks · [PASS] / [WARN] / [FAIL] + fix command</span>
+        <span class="action-badge">11 checks · [PASS] / [WARN] / [FAIL] + fix command</span>
+        <span class="action-badge">Windsurf · Gemini CLI · Codex CLI checks added in 0.7.0</span>
         <span class="action-badge">--fix · auto-repair WARN checks with .bak backups</span>
         <span class="action-badge">--dry-run · plans fixes, writes 0 files</span>
         <span class="action-badge">before → after re-check summary · --json</span>
         <span class="action-badge">exit 1 when any check FAILs · FAIL never overwritten</span>
-        <span class="action-badge">--settings-path · --cursor-path · --workflow-path · --policy-path · --pre-commit-path</span>
-        <span class="action-badge">pre_commit check: .pre-commit-config.yaml hooks</span>
+        <span class="action-badge">--settings-path · --cursor-path · --windsurf-path · --gemini-path · --codex-path · --workflow-path · --policy-path · --pre-commit-path</span>
+        <span class="action-badge">--codex-write · opt-in safe Codex TOML in-place wrap</span>
       </div>
     </div>
   </section>
@@ -586,14 +593,14 @@ AgentGuard <span class="g">0.6.0</span> · doctor
           <div class="chead"><span>terminal · init --pre-commit</span><button class="copy" data-copy="agentguard init --pre-commit&#10;agentguard init --pre-commit --dry-run&#10;agentguard init --target all">copy</button></div>
           <pre>$ agentguard init <span class="g">--pre-commit</span>
   [ok]    pre-commit config updated: .pre-commit-config.yaml
-          (hooks: agentguard-staged, agentguard-policy · rev: v0.6.0 · backup: .pre-commit-config.yaml.bak)
+          (hooks: agentguard-staged, agentguard-policy · rev: v0.7.0 · backup: .pre-commit-config.yaml.bak)
 
 <span class="c"># what was merged — the rest of your .pre-commit-config.yaml is untouched</span>
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks   <span class="c"># your existing hooks</span>
     ...
   <span class="g">- repo: https://github.com/rhrjgkrwk/agentguard</span>
-    rev: v0.6.0
+    rev: v0.7.0
     hooks:
       - id: agentguard-staged
       - id: agentguard-policy</pre>
@@ -621,18 +628,18 @@ repos:
         <span class="action-badge">init --pre-commit · --target pre-commit|all · --pre-commit-path</span>
         <span class="action-badge">safe merge · .bak backup · --dry-run · idempotent</span>
         <span class="action-badge">exit 2 blocks the commit</span>
-        <span class="action-badge">rev pinned to v0.6.0</span>
+        <span class="action-badge">rev pinned to v0.7.0</span>
       </div>
     </div>
   </section>
 
-  <!-- ============================ INTEGRATIONS (0.6.0) ============================ -->
+  <!-- ============================ INTEGRATIONS (0.7.0) ============================ -->
   <section id="integrations">
     <div class="wrap">
       <div class="section-head">
-        <div class="kicker">New in 0.6.0 · multi-agent onboarding</div>
+        <div class="kicker">Updated in 0.7.0 · multi-agent onboarding + safe Codex TOML wrap</div>
         <h2>One guard, every AI coding agent you already use</h2>
-        <p><code>agentguard init</code> now covers five agents: Claude Code (<code>PreToolUse</code> hook), Cursor, Windsurf and Gemini CLI (standard <code>mcpServers</code> stdio wrapping through <code>agentguard mcp --</code>) and Codex CLI (<code>~/.codex/config.toml</code> <code>[mcp_servers.*]</code> scan with ready-to-paste wrapped TOML snippets). Every JSON merge keeps your other keys and <code>env</code>/<code>cwd</code>, writes a <code>.bak</code> backup first and is idempotent; Codex TOML is never rewritten. <code>agentguard init --target all</code> configures every agent plus the GitHub Action and pre-commit hooks in one go, then <code>agentguard doctor --fix</code> repairs whatever is still WARN.</p>
+        <p><code>agentguard init</code> covers five agents: Claude Code (<code>PreToolUse</code> hook), Cursor, Windsurf and Gemini CLI (standard <code>mcpServers</code> stdio wrapping through <code>agentguard mcp --</code>) and Codex CLI (<code>~/.codex/config.toml</code> <code>[mcp_servers.*]</code>). Every JSON merge keeps your other keys and <code>env</code>/<code>cwd</code>, writes a <code>.bak</code> backup first and is idempotent. <code>agentguard init --codex</code> is still a read-only scan that prints wrapped TOML snippets; new in 0.7.0, <code>agentguard init --codex --codex-write</code> safely wraps unwrapped stdio servers in place — only single-line <code>command</code>/<code>args</code> lines change, comments, blank lines and <code>env</code>/<code>cwd</code> sub-tables stay, the result is re-parsed and compared before an atomic replace, the original is kept as <code>config.toml.bak</code>, and multi-line arrays or inline tables are left untouched with the reason and a manual snippet. <code>agentguard init --target all</code> configures every agent plus the GitHub Action and pre-commit hooks in one go, then <code>agentguard doctor --fix</code> repairs whatever is still WARN.</p>
       </div>
       <div class="table-wrap" style="max-height:none">
         <table>
@@ -644,13 +651,13 @@ repos:
             <tr><td>Cursor</td><td><code>./.cursor/mcp.json</code></td><td><code>agentguard init --cursor</code></td><td><span class="badge text">mcp</span> wraps every stdio server as <code>agentguard mcp -- &lt;cmd&gt; &lt;args...&gt;</code>; <code>env</code>/<code>cwd</code> kept</td></tr>
             <tr><td>Windsurf</td><td><code>~/.codeium/windsurf/mcp_config.json</code></td><td><code>agentguard init --windsurf</code></td><td><span class="badge text">mcp</span> standard <code>mcpServers</code> stdio wrapping; <code>--windsurf-path PATH</code>, <code>.bak</code> backup, idempotent</td></tr>
             <tr><td>Gemini CLI</td><td><code>~/.gemini/settings.json</code></td><td><code>agentguard init --gemini</code></td><td><span class="badge text">mcp</span> standard <code>mcpServers</code> stdio wrapping, other settings keys kept; <code>--gemini-path PATH</code></td></tr>
-            <tr><td>Codex CLI</td><td><code>~/.codex/config.toml</code></td><td><code>agentguard init --codex</code></td><td><span class="badge warn">scan</span> reads <code>[mcp_servers.*]</code> (<code>tomllib</code> or pure-Python scanner) and prints wrapped TOML snippets — never rewrites your TOML; <code>--codex-path PATH</code></td></tr>
+            <tr><td>Codex CLI</td><td><code>~/.codex/config.toml</code></td><td><code>agentguard init --codex</code><br/><code>agentguard init --codex --codex-write</code></td><td><span class="badge text">mcp</span> <code>--codex</code> scans <code>[mcp_servers.*]</code> (<code>tomllib</code> or pure-Python scanner) and prints wrapped TOML snippets; <code>--codex-write</code> wraps single-line <code>command</code>/<code>args</code> in place (comments, <code>env</code> tables and other tables kept, <code>.bak</code> backup, re-parsed + verified, idempotent); <code>--codex-path PATH</code></td></tr>
           </tbody>
         </table>
       </div>
       <div class="install-grid" style="margin-top:16px">
         <div class="code-card">
-          <div class="chead"><span>terminal · Windsurf / Gemini CLI / Codex CLI</span><button class="copy" data-copy="agentguard init --windsurf&#10;agentguard init --gemini&#10;agentguard init --codex&#10;agentguard init --target all">copy</button></div>
+          <div class="chead"><span>terminal · Windsurf / Gemini CLI / Codex CLI</span><button class="copy" data-copy="agentguard init --windsurf&#10;agentguard init --gemini&#10;agentguard init --codex&#10;agentguard init --codex --codex-write&#10;agentguard init --target all">copy</button></div>
           <pre>$ agentguard init <span class="g">--windsurf</span>
   <span class="g">[ok]</span>    Windsurf MCP config updated: ~/.codeium/windsurf/mcp_config.json
           (1 wrapped, 0 already · 2 server(s) kept · backup: mcp_config.json.bak)
@@ -661,38 +668,43 @@ $ agentguard init <span class="g">--gemini</span>
 
 $ agentguard init <span class="g">--codex</span>
   <span class="y">[warn]</span>  Codex CLI config ~/.codex/config.toml: 1 wrapped · 1 stdio server(s) not wrapped: github
-          TOML is never rewritten automatically — paste this wrapped snippet:
+          Codex TOML is never rewritten automatically — paste this wrapped snippet,
+          or run `agentguard init --codex --codex-write` for a safe in-place wrap:
   [mcp_servers.github] wrapped:
     [mcp_servers.github]
     command = "agentguard"
     args = ["mcp", "--", "npx", "-y", "@modelcontextprotocol/server-github"]
-  <span class="c">[note]  no files were modified (Codex config is a non-destructive scan)</span></pre>
+  <span class="c">[note]  no files were modified (Codex config is a non-destructive scan)</span>
+
+$ agentguard init <span class="g">--codex --codex-write</span>
+  <span class="g">[ok]</span>    Codex CLI config: wrapped 1 server(s) in ~/.codex/config.toml (github · 1 already wrapped · 3 server(s) kept · backup: config.toml.bak)
+          diff: only command/args lines changed; env/cwd tables, comments and other tables kept</pre>
         </div>
         <div class="code-card">
           <div class="chead"><span>terminal · doctor --fix (before → after)</span><button class="copy" data-copy="agentguard doctor --fix --dry-run&#10;agentguard doctor --fix&#10;agentguard doctor --fix --json">copy</button></div>
           <pre>$ agentguard doctor <span class="g">--fix</span>
-AgentGuard <span class="g">0.6.0</span> · doctor --fix
-before: 4 pass · 4 warn · 0 fail
+AgentGuard <span class="g">0.7.0</span> · doctor --fix
+before: 7 pass · 4 warn · 0 fail
 fixes applied (4):
   <span class="g">[ok]</span>   claude_hook: merged PreToolUse hook into ~/.claude/settings.json (1 added · 1 existing entries kept) · backup: settings.json.bak
   <span class="g">[ok]</span>   policy: wrote balanced preset policy to .agentguard.json
-  <span class="g">[ok]</span>   workflow: wrote workflow .github/workflows/agentguard.yml (uses: rhrjgkrwk/agentguard@v0.6.0 · mode: scan · summary: true)
+  <span class="g">[ok]</span>   workflow: wrote workflow .github/workflows/agentguard.yml (uses: rhrjgkrwk/agentguard@v0.7.0 · mode: scan · summary: true)
   <span class="g">[ok]</span>   pre_commit: merged agentguard-staged + agentguard-policy hooks into .pre-commit-config.yaml · backup: .pre-commit-config.yaml.bak
 after:
-  <span class="g">[PASS]</span> AgentGuard &amp; Python — AgentGuard 0.6.0 · rules.json 0.6.0 · Python 3.12.3
+  <span class="g">[PASS]</span> AgentGuard &amp; Python — AgentGuard 0.7.0 · rules.json 0.7.0 · Python 3.12.3
   <span class="g">[PASS]</span> Claude Code hook — PreToolUse hook installed in ~/.claude/settings.json (1 AgentGuard entry, 1 PreToolUse entries)
   ...
-  <span class="g">[PASS]</span> pre-commit config — .pre-commit-config.yaml references rhrjgkrwk/agentguard (hooks: agentguard-staged, agentguard-policy · rev: v0.6.0)
+  <span class="g">[PASS]</span> pre-commit config — .pre-commit-config.yaml references rhrjgkrwk/agentguard (hooks: agentguard-staged, agentguard-policy · rev: v0.7.0)
 
-8 pass · 0 warn · 0 fail — exit 0
-before → after: 4 pass · 4 warn · 0 fail → 8 pass · 0 warn · 0 fail</pre>
+11 pass · 0 warn · 0 fail — exit 0
+before → after: 7 pass · 4 warn · 0 fail → 11 pass · 0 warn · 0 fail</pre>
         </div>
       </div>
       <div class="video-meta">
-        <span class="action-badge">--windsurf · --gemini · --codex · --target all</span>
+        <span class="action-badge">--windsurf · --gemini · --codex · --codex-write · --target all</span>
         <span class="action-badge">.bak backup · idempotent · --dry-run writes 0 files</span>
-        <span class="action-badge">Codex TOML: read-only scan + wrapped snippet</span>
-        <span class="action-badge">doctor --fix: WARN auto-repair, FAIL never touched</span>
+        <span class="action-badge">Codex TOML: read-only scan by default · --codex-write safe in-place wrap</span>
+        <span class="action-badge">doctor --fix: 11 checks · WARN auto-repair, FAIL never touched</span>
         <span class="action-badge">before → after re-check summary · --json</span>
       </div>
     </div>
@@ -731,19 +743,19 @@ before → after: 4 pass · 4 warn · 0 fail → 8 pass · 0 warn · 0 fail</pre
       <div class="section-head">
         <div class="kicker">Install</div>
         <h2>Wired into your agent in about two minutes</h2>
-        <p>Python 3.9+, no runtime dependencies. Install straight from <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub</a>, or use the 106 KB wheel served from this page — the install works today without waiting for the PyPI release; the audit log is a file you can read with <code>tail</code>.</p>
+        <p>Python 3.9+, no runtime dependencies. Install straight from <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub</a>, or use the 113 KB wheel served from this page — the install works today without waiting for the PyPI release; the audit log is a file you can read with <code>tail</code>.</p>
       </div>
       <div class="install-grid">
         <div class="code-card">
-          <div class="chead"><span>1 · install + one-command onboarding</span><button class="copy" data-copy="pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.6.0-py3-none-any.whl && agentguard doctor --fix && agentguard scan . --format md && agentguard init --target all">copy</button></div>
+          <div class="chead"><span>1 · install + one-command onboarding</span><button class="copy" data-copy="pipx install https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.7.0-py3-none-any.whl && agentguard doctor --fix && agentguard scan . --format md && agentguard init --target all">copy</button></div>
           <pre><span class="c"># from GitHub (source)</span>
 pip install <span class="g">git+https://github.com/rhrjgkrwk/agentguard.git</span>
 <span class="c"># wheel hosted on this page — no account needed</span>
-pipx install <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.6.0-py3-none-any.whl</span>
+pipx install <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.7.0-py3-none-any.whl</span>
 <span class="c"># or inside a virtualenv</span>
-pip install  <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.6.0-py3-none-any.whl</span>
+pip install  <span class="g">https://rhrjgkrwk.github.io/agentguard/downloads/agentguard-0.7.0-py3-none-any.whl</span>
 
-<span class="c"># check the whole setup (8 checks: hook, Cursor, policy, audit log, CI pin, pre-commit, budgets)</span>
+<span class="c"># check the whole setup (11 checks: hook, Cursor, Windsurf, Gemini CLI, Codex CLI, policy, audit log, CI pin, pre-commit, budgets)</span>
 agentguard doctor
 
 <span class="c"># auto-repair WARN checks with .bak backups, re-check, show before → after (dry-run writes 0 files)</span>
@@ -756,10 +768,11 @@ agentguard scan . --format md &gt; AGENTGUARD_AUDIT.md
 <span class="c"># one command: policy + Claude Code hook (idempotent, backup kept)</span>
 agentguard init --claude
 
-<span class="c"># wrap MCP servers for Windsurf / Gemini CLI; scan Codex CLI TOML for unwrapped servers</span>
+<span class="c"># wrap MCP servers for Windsurf / Gemini CLI; scan Codex CLI TOML or wrap it in place safely</span>
 agentguard init --windsurf
 agentguard init --gemini
 agentguard init --codex
+agentguard init --codex --codex-write
 
 <span class="c"># pre-commit hooks: scan staged lines + validate .agentguard.json</span>
 agentguard init --pre-commit
@@ -787,8 +800,9 @@ agentguard init --cursor
 agentguard init --windsurf
 agentguard init --gemini
 
-<span class="c"># Codex CLI (~/.codex/config.toml): read-only scan, prints wrapped TOML snippets</span>
+<span class="c"># Codex CLI (~/.codex/config.toml): read-only scan prints snippets; --codex-write wraps in place safely</span>
 agentguard init --codex
+agentguard init --codex --codex-write
 
 <span class="c"># every agent + GitHub Action + pre-commit in one go</span>
 agentguard init --target all
@@ -842,7 +856,7 @@ agentguard audit stats --json</pre>
         <li>Budgets live in <code>~/.agentguard/policy.json</code>: <code>agentguard spend budget --session 2 --daily 10</code>.</li>
         <li>A committed <code>.agentguard.json</code> in a repo (written by <code>agentguard init --policy</code> or <code>agentguard policy init --preset &lt;name&gt;</code>) takes precedence over the per-user policy for every command run from that directory.</li>
         <li>Every decision is appended to <code>~/.agentguard/audit.jsonl</code> (mode 0600, rotated at 8 MB). Turn it into a report: <code>agentguard report --format html --out audit-report.html</code>.</li>
-        <li>Wire CI in one command: <code>agentguard init --github-action</code> writes <code>.github/workflows/agentguard.yml</code> (<code>uses: rhrjgkrwk/agentguard@v0.6.0</code>, <code>mode: scan</code>, <code>summary: true</code>, plus a <code>policy validate</code> step when <code>.agentguard.json</code> exists).</li>
+        <li>Wire CI in one command: <code>agentguard init --github-action</code> writes <code>.github/workflows/agentguard.yml</code> (<code>uses: rhrjgkrwk/agentguard@v0.7.0</code>, <code>mode: scan</code>, <code>summary: true</code>, plus a <code>policy validate</code> step when <code>.agentguard.json</code> exists).</li>
         <li>Gate local commits too: <code>agentguard init --pre-commit</code> merges <code>agentguard-staged</code> and <code>agentguard-policy</code> into <code>.pre-commit-config.yaml</code> (backup + idempotent).</li>
       </ol>
     </div>
@@ -852,13 +866,13 @@ agentguard audit stats --json</pre>
   <section id="action">
     <div class="wrap">
       <div class="section-head">
-        <div class="kicker">GitHub Action 0.6.0 · <code>uses: rhrjgkrwk/agentguard@v0.6.0</code></div>
+        <div class="kicker">GitHub Action 0.7.0 · <code>uses: rhrjgkrwk/agentguard@v0.7.0</code></div>
         <h2>Block the secret before it is merged — and leave a grade in the job summary</h2>
         <p>The composite action installs the CLI from the pinned commit and runs in two modes: <code>mode: diff</code> (default) gates only the added (<code>+</code>) lines of a pull request or push with <code>agentguard scan-diff</code>, while <code>mode: scan</code> audits the whole repository with <code>agentguard scan</code> and a grade A–F. With <code>summary: 'true'</code> (default) a markdown grade/block card lands in <code>$GITHUB_STEP_SUMMARY</code> for passing and failing runs alike. <code>agentguard init --github-action</code> writes this workflow for you — pinned to the <code>v0.6.0</code> tag instead of <code>@main</code>, and with an automatic <code>agentguard policy validate .agentguard.json</code> step whenever the repository carries a committed policy.</p>
       </div>
       <div class="install-grid">
         <div class="code-card">
-          <div class="chead"><span>.github/workflows/agentguard.yml · written by init --github-action</span><button class="copy" data-copy="- uses: actions/checkout@v4&#10;  with: { fetch-depth: 0 }&#10;- uses: rhrjgkrwk/agentguard@v0.6.0&#10;  with:&#10;    mode: scan              # or diff (default, added PR lines only)&#10;    scan-path: .&#10;    fail-on: block          # block | warn | none&#10;    summary: 'true'         # markdown card -> $GITHUB_STEP_SUMMARY&#10;    # baseline: .agentguard-baseline.json&#10;    # sarif-output: agentguard.sarif&#10;- name: Validate .agentguard.json policy&#10;  shell: bash&#10;  run: |&#10;    if [ -f .agentguard.json ]; then agentguard policy validate .agentguard.json; fi">copy</button></div>
+          <div class="chead"><span>.github/workflows/agentguard.yml · written by init --github-action</span><button class="copy" data-copy="- uses: actions/checkout@v4&#10;  with: { fetch-depth: 0 }&#10;- uses: rhrjgkrwk/agentguard@v0.7.0&#10;  with:&#10;    mode: scan              # or diff (default, added PR lines only)&#10;    scan-path: .&#10;    fail-on: block          # block | warn | none&#10;    summary: 'true'         # markdown card -> $GITHUB_STEP_SUMMARY&#10;    # baseline: .agentguard-baseline.json&#10;    # sarif-output: agentguard.sarif&#10;- name: Validate .agentguard.json policy&#10;  shell: bash&#10;  run: |&#10;    if [ -f .agentguard.json ]; then agentguard policy validate .agentguard.json; fi">copy</button></div>
           <pre><span class="c"># add to any repository — PRs and pushes are gated</span>
 name: agentguard
 on: [pull_request, push]
@@ -870,7 +884,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: <span class="g">rhrjgkrwk/agentguard@v0.6.0</span>   <span class="c"># release tag pin (or @main)</span>
+      - uses: <span class="g">rhrjgkrwk/agentguard@v0.7.0</span>   <span class="c"># release tag pin (or @main)</span>
         with:
           <span class="g">mode: scan</span>          <span class="c"># or diff (default): added PR lines only</span>
           scan-path: .
@@ -909,7 +923,7 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
         <span class="action-badge">baseline · fail-on block|warn|none</span>
         <span class="action-badge">sarif-output: agentguard.sarif</span>
         <span class="action-badge">summary: true → $GITHUB_STEP_SUMMARY card</span>
-        <span class="action-badge">pinned: uses: rhrjgkrwk/agentguard@v0.6.0</span>
+        <span class="action-badge">pinned: uses: rhrjgkrwk/agentguard@v0.7.0</span>
         <span class="action-badge">template: policy validate step when .agentguard.json exists</span>
         <span class="action-badge">agentguard init --github-action · --target all</span>
         <span class="action-badge">--base REF · --staged · --stdin · --strict-warn</span>
@@ -1011,19 +1025,19 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
         </details>
         <details>
           <summary>I installed it — how do I know it is actually wired up?</summary>
-          <p>Run <code>agentguard doctor</code>. It checks the eight places things go wrong (versions, Claude Code <code>PreToolUse</code> hook, Cursor <code>.cursor/mcp.json</code> wrapping, the active policy with <code>policy validate</code>, the audit log and its event count, the GitHub Actions workflow action pin, the <code>.pre-commit-config.yaml</code> AgentGuard hooks, and SpendGuard budgets), prints <code>[PASS]</code> / <code>[WARN]</code> / <code>[FAIL]</code> with a fix command next to anything that is not PASS, and exits 1 if any check FAILs. <code>agentguard doctor --fix</code> applies the reversible WARN fixes with <code>.bak</code> backups (broken JSON, an invalid policy or an unwritable log are skipped, never overwritten) and re-checks to print the before → after summary; <code>--fix --dry-run</code> writes nothing, and <code>--json</code> adds <code>before</code>, <code>after</code>, <code>fixes_applied</code> and <code>fixes_skipped</code>.</p>
+          <p>Run <code>agentguard doctor</code>. It checks the eleven places things go wrong (versions, Claude Code <code>PreToolUse</code> hook, Cursor <code>.cursor/mcp.json</code> / Windsurf <code>~/.codeium/windsurf/mcp_config.json</code> / Gemini CLI <code>~/.gemini/settings.json</code> / Codex CLI <code>~/.codex/config.toml</code> wrapping, the active policy with <code>policy validate</code>, the audit log and its event count, the GitHub Actions workflow action pin, the <code>.pre-commit-config.yaml</code> AgentGuard hooks, and SpendGuard budgets), prints <code>[PASS]</code> / <code>[WARN]</code> / <code>[FAIL]</code> with a fix command next to anything that is not PASS, and exits 1 if any check FAILs. <code>agentguard doctor --fix</code> applies the reversible WARN fixes with <code>.bak</code> backups — including Windsurf and Gemini CLI wrapping; Codex TOML is skipped with a manual <code>init --codex --codex-write</code> command unless <code>--codex-write</code> is also passed (broken JSON/TOML, an invalid policy or an unwritable log are skipped, never overwritten) — and re-checks to print the before → after summary; <code>--fix --dry-run</code> writes nothing, and <code>--json</code> adds <code>before</code>, <code>after</code>, <code>fixes_applied</code> and <code>fixes_skipped</code>.</p>
         </details>
         <details>
           <summary>Does it work with Windsurf, Gemini CLI and Codex CLI too?</summary>
-          <p>Yes. <code>agentguard init --windsurf</code> wraps every stdio server in <code>~/.codeium/windsurf/mcp_config.json</code>, <code>agentguard init --gemini</code> wraps the <code>mcpServers</code> in <code>~/.gemini/settings.json</code> while keeping your other settings, and both write a <code>.bak</code> backup and are idempotent. <code>agentguard init --codex</code> reads <code>~/.codex/config.toml</code> (<code>[mcp_servers.*]</code>) and prints a wrapped snippet for each unguarded stdio server — it never rewrites your hand-edited TOML. <code>--windsurf-path</code>, <code>--gemini-path</code> and <code>--codex-path</code> override the default paths.</p>
+          <p>Yes. <code>agentguard init --windsurf</code> wraps every stdio server in <code>~/.codeium/windsurf/mcp_config.json</code>, <code>agentguard init --gemini</code> wraps the <code>mcpServers</code> in <code>~/.gemini/settings.json</code> while keeping your other settings, and both write a <code>.bak</code> backup and are idempotent. <code>agentguard init --codex</code> reads <code>~/.codex/config.toml</code> (<code>[mcp_servers.*]</code>) and prints a wrapped snippet for each unguarded stdio server — read-only by default. New in 0.7.0: <code>agentguard init --codex --codex-write</code> wraps unwrapped single-line <code>command</code>/<code>args</code> lines in place (comments, blank lines and <code>env</code>/<code>cwd</code> sub-tables stay; the rewrite is re-parsed and verified before an atomic replace; <code>config.toml.bak</code> backup; idempotent; multi-line arrays and inline tables are left untouched with the reason and a snippet). <code>--windsurf-path</code>, <code>--gemini-path</code> and <code>--codex-path</code> override the default paths.</p>
         </details>
         <details>
           <summary>Can it run as a pre-commit hook instead of (or as well as) the Claude Code hook?</summary>
           <p>Yes. The repo ships <code>.pre-commit-hooks.yaml</code> with <code>agentguard-staged</code> (runs <code>agentguard scan-diff --staged</code>, exit 2 blocks the commit) and <code>agentguard-policy</code> (runs <code>agentguard policy validate</code> when <code>.agentguard.json</code> changes). <code>agentguard init --pre-commit</code> merges the block into your existing <code>.pre-commit-config.yaml</code>, keeps every other repo and hook, writes a <code>.bak</code> backup, and does nothing on a second run.</p>
         </details>
         <details>
-          <summary>What is shipping next after 0.6.0?</summary>
-          <p>0.6.0 shipped <code>agentguard doctor --fix</code> (auto-repair WARN checks with <code>.bak</code> backups, pre-commit as the eighth check, before → after re-check, <code>--dry-run</code>, <code>--json</code>) and multi-agent onboarding for Windsurf, Gemini CLI and Codex CLI (<code>init --windsurf|--gemini|--codex</code>, part of <code>--target all</code>). Next: PyPI/npm distribution, publishing to the MCP Registry, and the hosted Pro layer (audit retention, Slack alerts). The <a href="#changelog">shipping log</a> lists exactly what is in each release.</p>
+          <summary>What is shipping next after 0.7.0?</summary>
+          <p>0.7.0 added Windsurf, Gemini CLI and Codex CLI checks to <code>agentguard doctor</code> (now 11 checks, with Windsurf/Gemini auto-wrap in <code>--fix</code> and an opt-in <code>--codex-write</code> for Codex TOML) and safe in-place Codex TOML wrapping in <code>agentguard init --codex --codex-write</code>. Next: PyPI/npm distribution, publishing to the MCP Registry, and the hosted Pro layer (audit retention, Slack alerts). The <a href="#changelog">shipping log</a> lists exactly what is in each release.</p>
         </details>
       </div>
     </div>
@@ -1034,14 +1048,19 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
     <div class="wrap">
       <div class="section-head">
         <div class="kicker">Shipping log</div>
-        <h2>What is actually in 0.6.0</h2>
+        <h2>What is actually in 0.7.0</h2>
         <p>Written down so the next version is measured against something instead of a feeling.</p>
       </div>
       <div class="grid-3">
         <article class="card">
+          <div class="count">0.7.0 · 2026-12-23</div>
+          <h3>Shipped</h3>
+          <p><code>agentguard doctor</code> grew from 8 to 11 checks — new <code>windsurf_mcp</code> (<code>~/.codeium/windsurf/mcp_config.json</code>), <code>gemini_mcp</code> (<code>~/.gemini/settings.json</code>) and <code>codex_mcp</code> (<code>~/.codex/config.toml</code> <code>[mcp_servers.*]</code>) with <code>--windsurf-path</code> / <code>--gemini-path</code> / <code>--codex-path</code>; missing files PASS (“not installed / no config”), url-only PASS, unwrapped stdio WARN + fix command, broken JSON/TOML FAIL and never overwritten. <code>doctor --fix</code> now wraps Windsurf and Gemini CLI via <code>init --windsurf</code> / <code>init --gemini</code> (<code>.bak</code>, idempotent, <code>--dry-run</code> writes 0 files); Codex WARN is skipped with the manual <code>agentguard init --codex --codex-write</code> command unless <code>doctor --fix --codex-write</code> is passed. New <code>agentguard init --codex --codex-write</code> (alias <code>--write</code>): safely rewrites only the <code>command</code>/<code>args</code> lines of unwrapped <code>[mcp_servers.&lt;name&gt;]</code> tables to <code>agentguard mcp -- &lt;cmd&gt; &lt;args...&gt;</code>, keeping comments, blank lines, <code>env</code>/<code>cwd</code> sub-tables and every other table byte-for-byte; multi-line arrays, inline tables and servers defined outside their own table are left untouched with the reason + manual snippet; <code>config.toml.bak</code> backup, re-parsed and compared before an atomic replace, <code>--dry-run</code> prints the diff, idempotent; read-only scan stays the default. 57 rules unchanged; 547 tests.</p>
+        </article>
+        <article class="card">
           <div class="count">0.6.0 · 2026-12-22</div>
           <h3>Shipped</h3>
-          <p><code>agentguard doctor --fix [--dry-run]</code> — auto-repairs WARN checks (Claude <code>PreToolUse</code> hook merge, Cursor <code>.cursor/mcp.json</code> wrapping, <code>balanced</code> policy file, GitHub Actions workflow template or <code>@v0.6.0</code> tag pin, <code>.pre-commit-config.yaml</code> merge) with <code>.bak</code> backups, re-runs the checks and prints the before → after summary; FAIL checks (broken JSON, invalid policy, unwritable log) are never overwritten and are reported as skipped with a manual command; <code>--json</code> adds <code>before</code>, <code>after</code>, <code>fixes_applied</code>, <code>fixes_skipped</code>; new eighth check <code>pre_commit</code>. Multi-agent onboarding: <code>agentguard init --windsurf</code> (<code>~/.codeium/windsurf/mcp_config.json</code>), <code>--gemini</code> (<code>~/.gemini/settings.json</code>) wrap standard <code>mcpServers</code> stdio servers through <code>agentguard mcp --</code> (other keys/<code>env</code>/<code>cwd</code> kept, backup, idempotent) and <code>--codex</code> (<code>~/.codex/config.toml</code>) scans <code>[mcp_servers.*]</code> and prints wrapped TOML snippets without rewriting the file; <code>--target all</code> covers all five agents + GitHub Action + pre-commit; 106 KB wheel; 57 rules unchanged; 537 tests.</p>
+          <p><code>agentguard doctor --fix [--dry-run]</code> — auto-repairs WARN checks (Claude <code>PreToolUse</code> hook merge, Cursor <code>.cursor/mcp.json</code> wrapping, <code>balanced</code> policy file, GitHub Actions workflow template or <code>@v0.6.0</code> tag pin, <code>.pre-commit-config.yaml</code> merge) with <code>.bak</code> backups, re-runs the checks and prints the before → after summary; FAIL checks (broken JSON, invalid policy, unwritable log) are never overwritten and are reported as skipped with a manual command; <code>--json</code> adds <code>before</code>, <code>after</code>, <code>fixes_applied</code>, <code>fixes_skipped</code>; new eighth check <code>pre_commit</code>. Multi-agent onboarding: <code>agentguard init --windsurf</code> (<code>~/.codeium/windsurf/mcp_config.json</code>), <code>--gemini</code> (<code>~/.gemini/settings.json</code>) wrap standard <code>mcpServers</code> stdio servers through <code>agentguard mcp --</code> (other keys/<code>env</code>/<code>cwd</code> kept, backup, idempotent) and <code>--codex</code> (<code>~/.codex/config.toml</code>) scans <code>[mcp_servers.*]</code> and prints wrapped TOML snippets without rewriting the file; <code>--target all</code> covers all five agents + GitHub Action + pre-commit; 113 KB wheel; 57 rules unchanged; 537 tests.</p>
         </article>
         <article class="card">
           <div class="count">0.5.0 · 2026-12-21</div>
@@ -1152,7 +1171,7 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
     <span>AgentGuard · MIT · built for agents that run unattended</span>
     <a href="rules.json" target="_blank" rel="noopener">rules.json</a>
     <a href="parity.json" target="_blank" rel="noopener">parity fixtures</a>
-    <a href="downloads/agentguard-0.6.0-py3-none-any.whl">wheel 106 KB</a>
+    <a href="downloads/agentguard-0.7.0-py3-none-any.whl">wheel 113 KB</a>
     <a href="assets/demo.mp4">60s demo (0.7 MB)</a>
     <a href="https://github.com/rhrjgkrwk/agentguard" target="_blank" rel="noopener">GitHub ↗</a>
     <a href="#install">Install</a>
@@ -1164,7 +1183,7 @@ $ git diff | agentguard scan-diff --stdin --json</pre>
 
 <script src="rules.js"></script>
 <script src="parity.json.js"></script>
-<script src="assets/engine.js?v=0.6.0-1"></script>
-<script src="assets/app.js?v=0.6.0-1"></script>
+<script src="assets/engine.js?v=0.7.0-1"></script>
+<script src="assets/app.js?v=0.7.0-1"></script>
 </body>
 </html>

@@ -40,7 +40,7 @@ def test_action_yaml_parses_and_has_expected_io():
 
 def test_example_workflow_uses_the_published_action():
     text = EXAMPLE.read_text(encoding="utf-8")
-    assert "uses: rhrjgkrwk/agentguard@v0.6.0" in text
+    assert "uses: rhrjgkrwk/agentguard@v0.7.0" in text
     assert "agentguard policy validate .agentguard.json" in text
     assert "fetch-depth" in text
     # The copy-ready workflow stays under examples/; the repository's own CI workflow
