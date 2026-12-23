@@ -289,7 +289,7 @@
         <div class="code-card">
           <div class="chead"><span>terminal · exit 2 on a block</span><button class="copy" data-copy="agentguard scan .">copy</button></div>
           <pre>$ agentguard scan .
-AgentGuard <span class="g">0.6.0</span> · repository scan
+AgentGuard <span class="g">0.7.0</span> · repository scan
 root: . · 128 files scanned · 412 skipped (excluded-dir 2, gitignore 3, binary 4) · 5,840 lines · 148 ms
 <span class="y">GRADE C (60/100)</span> · <span class="r">BLOCK</span> · 2 finding(s) (2 block, 0 warn) · exit 2
   <span class="r">BLOCK src/config.py:14  [secret.aws_access_key_id] critical/block  AKIA…MPLE</span>  AWS access key ID
@@ -337,7 +337,7 @@ agentguard scan-diff --base main <span class="g">--format md</span></pre>
         <div class="code-card">
           <div class="chead"><span>terminal · audit log → report</span><button class="copy" data-copy="agentguard report --since 30d --format text&#10;agentguard report --format html --out audit-report.html&#10;agentguard scan . --format json > scan.json && agentguard report --scan-json scan.json --format md">copy</button></div>
           <pre>$ agentguard report --since 30d
-AgentGuard <span class="g">0.6.0</span> · audit report
+AgentGuard <span class="g">0.7.0</span> · audit report
 log: ~/.agentguard/audit.jsonl · window: last 30d · generated 2026-12-21T22:10:00+09:00
 <span class="r">events 128 · block 9 · warn 21 · allow 98</span>
 
@@ -580,7 +580,7 @@ AgentGuard <span class="g">0.7.0</span> · doctor
     </div>
   </section>
 
-  <!-- ============================ PRE-COMMIT (0.6.0) ============================ -->
+  <!-- ============================ PRE-COMMIT (0.7.0) ============================ -->
   <section id="precommit">
     <div class="wrap">
       <div class="section-head">
@@ -868,7 +868,7 @@ agentguard audit stats --json</pre>
       <div class="section-head">
         <div class="kicker">GitHub Action 0.7.0 · <code>uses: rhrjgkrwk/agentguard@v0.7.0</code></div>
         <h2>Block the secret before it is merged — and leave a grade in the job summary</h2>
-        <p>The composite action installs the CLI from the pinned commit and runs in two modes: <code>mode: diff</code> (default) gates only the added (<code>+</code>) lines of a pull request or push with <code>agentguard scan-diff</code>, while <code>mode: scan</code> audits the whole repository with <code>agentguard scan</code> and a grade A–F. With <code>summary: 'true'</code> (default) a markdown grade/block card lands in <code>$GITHUB_STEP_SUMMARY</code> for passing and failing runs alike. <code>agentguard init --github-action</code> writes this workflow for you — pinned to the <code>v0.6.0</code> tag instead of <code>@main</code>, and with an automatic <code>agentguard policy validate .agentguard.json</code> step whenever the repository carries a committed policy.</p>
+        <p>The composite action installs the CLI from the pinned commit and runs in two modes: <code>mode: diff</code> (default) gates only the added (<code>+</code>) lines of a pull request or push with <code>agentguard scan-diff</code>, while <code>mode: scan</code> audits the whole repository with <code>agentguard scan</code> and a grade A–F. With <code>summary: 'true'</code> (default) a markdown grade/block card lands in <code>$GITHUB_STEP_SUMMARY</code> for passing and failing runs alike. <code>agentguard init --github-action</code> writes this workflow for you — pinned to the <code>v0.7.0</code> tag instead of <code>@main</code>, and with an automatic <code>agentguard policy validate .agentguard.json</code> step whenever the repository carries a committed policy.</p>
       </div>
       <div class="install-grid">
         <div class="code-card">
