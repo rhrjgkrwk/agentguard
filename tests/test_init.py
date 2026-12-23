@@ -1000,12 +1000,15 @@ def test_codex_write_skips_multiline_and_inline_tables_with_snippets(tmp_path, m
         'mcp_servers = { foo = { command = "npx", args = ["-y", "srv"] } }\n'
         'model = "gpt-5-codex"\n'
     )
-    config.write_text(inline, encoding="utf-8")
-    code, out, _ = run(["init", "--codex-path", str(config), "--codex-write"], capsys)
-    assert code == 0
-    assert "defined outside a [mcp_servers.<name>] table" in out
-    assert config.read_text(encoding="utf-8") == inline
-    assert not config.with_suffix(".toml.bak").exists()
+    import agentguard.onboarding as onboarding
+    if onboarding._tomllib is not None:
+        # see and skip an inline-table server (the line scanner only sees [mcp_servers.*] tables)
+        config.write_text(inline, encoding="utf-8")
+        code, out, _ = run(["init", "--codex-path", str(config), "--codex-write"], capsys)
+        assert code == 0
+        assert "defined outside a [mcp_servers.<name>] table" in out
+        assert config.read_text(encoding="utf-8") == inline
+        assert not config.with_suffix(".toml.bak").exists()
 
     # one safe server + one multi-line server: the safe one is wrapped, the other stays byte-for-byte
     mixed = (

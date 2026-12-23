@@ -667,16 +667,23 @@ def test_windsurf_gemini_checks_pass_warn_fail(tmp_path, monkeypatch, capsys):
     assert checks["codex_mcp"].status == "PASS" and "wrapped through agentguard mcp" in checks["codex_mcp"].detail
 
     # broken JSON / TOML -> FAIL, exit 1
+    import agentguard.onboarding as onboarding
+    has_tomllib = onboarding._tomllib is not None
     write(windsurf, "{broken")
     write(gemini, "[1,2,3]")
-    write(home / ".codex" / "config.toml", "[mcp_servers.github\ncommand = ")
+    if has_tomllib:
+        write(home / ".codex" / "config.toml", "[mcp_servers.github\ncommand = ")
+    else:
+        # without tomllib (Python 3.9/3.10) the line scanner cannot detect invalid TOML
+        write(home / ".codex" / "config.toml", '[mcp_servers.remote]\nurl = "https://example.com/mcp"\n')
     code, out, _ = run(["doctor"], capsys)
     assert code == 1
     assert "[FAIL] Windsurf MCP config" in out
     assert "[FAIL] Gemini CLI MCP config" in out
     assert "root is not a JSON object" in out
-    assert "[FAIL] Codex CLI config (TOML)" in out
-    assert "not readable TOML" in out
+    if has_tomllib:
+        assert "[FAIL] Codex CLI config (TOML)" in out
+        assert "not readable TOML" in out
 
 
 def test_fix_wraps_windsurf_and_gemini_and_skips_codex_by_default(tmp_path, monkeypatch, capsys):
